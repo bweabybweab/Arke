@@ -699,6 +699,28 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         self.history.rebase(|folder| renames.rebased(folder));
+        if let Some(leaf) = self
+            .path_bar
+            .trail
+            .as_deref()
+            .and_then(|p| renames.rebased(p))
+        {
+            self.path_bar.trail = self.model.as_ref().map(|model| {
+                // A previous rename may still be relisting the same folder at its new path.
+                let here = self
+                    .pending
+                    .as_ref()
+                    .filter(|p| p.kind == NavKind::Refresh)
+                    .map_or(&model.path, |p| &p.path);
+                let moved = renames.rebased(here);
+                if arke_core::path::is_within(&leaf, moved.as_ref().unwrap_or(here)) {
+                    leaf
+                } else {
+                    moved.unwrap_or_else(|| here.clone())
+                }
+            });
+            cx.notify();
+        }
         let Some(new) = self.display_path().and_then(|shown| renames.rebased(shown)) else {
             return;
         };
@@ -720,9 +742,15 @@ impl Explorer {
     /// nearest folder still there (`Self::ask_if_gone`). Its own watcher can't say: on Windows it
     /// stops with an error when the folder it watches is deleted.
     pub(crate) fn relist_if_gone(&mut self, gone: &[PathBuf], cx: &mut Context<Self>) {
-        let inside = self
-            .current_path()
-            .is_some_and(|here| gone.iter().any(|g| arke_core::path::is_within(here, g)));
+        let removed = |path: &Path| gone.iter().any(|g| arke_core::path::is_within(path, g));
+        let inside = self.current_path().is_some_and(removed);
+        if self.path_bar.trail.as_deref().is_some_and(removed) {
+            self.path_bar.trail = self
+                .current_path()
+                .filter(|_| !inside)
+                .map(Path::to_path_buf);
+            cx.notify();
+        }
         if inside && self.pending.is_none() {
             self.reload(cx);
         }

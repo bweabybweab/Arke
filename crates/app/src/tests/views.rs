@@ -311,6 +311,42 @@ fn click_chevron(cx: &mut VisualTestContext, name: &str) {
     cx.run_until_parked();
 }
 
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn icon_checks_leave_tree_controls_independent(cx: &mut TestAppContext) {
+    let (view, cx) = setup_tree(cx, tree_fs(), Arc::default());
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |s| {
+                    s.show_checkboxes = true;
+                    s.checkboxes_on_icons = true;
+                },
+                cx,
+            );
+        });
+    });
+    click_drawn(cx, "item-check-0");
+    assert_eq!(
+        view.update(cx, |v, _| view_names(v)),
+        ["alpha", "beta", "top.txt"]
+    );
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["alpha"]);
+    click_chevron(cx, "alpha");
+    wait_until(cx, &view, "expanded", |v| view_names(v).len() == 5);
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["alpha"]);
+    let check = cx.debug_bounds("item-check-0").unwrap();
+    assert_eq!(
+        cx.debug_bounds("header-check").unwrap().left(),
+        check.left()
+    );
+    assert!(cx.debug_bounds("tree-chevron alpha").unwrap().right() <= check.left());
+    assert_eq!(
+        cx.debug_bounds("details-header-name").unwrap().left(),
+        cx.debug_bounds("name:alpha").unwrap().left()
+    );
+}
+
 /// → expands the cursor folder (listed off the UI thread), → again steps into it, ← goes back to
 /// the folder and collapses it. Nested rows carry their path relative to the folder shown.
 #[gpui::test]

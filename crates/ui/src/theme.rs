@@ -1869,6 +1869,10 @@ pub fn line_strong() -> Rgba {
 pub fn wash() -> Rgba {
     alpha(p().ink, p().a_wash)
 }
+/// A passive stripe, lighter than the hover wash in either theme.
+pub fn alternate_row() -> Rgba {
+    alpha(p().ink, p().a_wash * 0.6)
+}
 /// Pressed: outlined, subtle and quiet buttons, icon buttons, menu rows, a toggle that is off.
 /// Also under the pointer where the light [`wash`] would vanish (icon buttons in a bar, subtle
 /// buttons), a toggle that is on, the row the arrow keys are on and an unfocused selection.

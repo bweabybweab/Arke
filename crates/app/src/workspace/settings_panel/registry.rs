@@ -665,6 +665,22 @@ pub(super) static ROWS: &[Row] = &[
         &s.file_icons
     ))),
     Row::new(
+        (P::Appearance, G::Colors, 80),
+        "checkboxes-on-icons",
+        "settings.checkboxes_on_icons",
+        appearance::checkboxes_on_icons,
+    )
+    .sub()
+    .holds(on_off!(checkboxes_on_icons)),
+    Row::new(
+        (P::Appearance, G::Colors, 90),
+        "alternate-details-rows",
+        "settings.alternate_details_rows",
+        appearance::alternate_details_rows,
+    )
+    .words(&["alternating", "striped", "zebra"])
+    .holds(on_off!(alternate_details_rows)),
+    Row::new(
         (P::Appearance, G::Type, 10),
         "font",
         "settings.font",
@@ -864,6 +880,14 @@ pub(super) static ROWS: &[Row] = &[
         files::double_click_up,
     )
     .holds(on_off!(double_click_up)),
+    Row::new(
+        (P::Browsing, G::Clicking, 55),
+        "keep-subfolder-crumbs",
+        "settings.keep_subfolder_crumbs",
+        files::keep_subfolder_crumbs,
+    )
+    .words(&["breadcrumb", "path"])
+    .holds(on_off!(keep_subfolder_crumbs)),
     Row::new(
         (P::Browsing, G::Clicking, 60),
         "nav-scope",

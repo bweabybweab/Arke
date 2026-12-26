@@ -3256,6 +3256,25 @@ fn wait_screen(
     }
 }
 
+/// Invisible elements have debug bounds too. Match the fill actually drawn at those bounds.
+fn paints_fill(cx: &mut VisualTestContext, selector: &'static str, fill: gpui::Rgba) -> bool {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} missing"));
+    cx.update(|window, _| {
+        let target = bounds.scale(window.scale_factor());
+        let near = |a: f32, b: f32| (a - b).abs() <= 1.5;
+        let color = gpui::Hsla::from(fill);
+        window.painted_quads().iter().any(|q| {
+            near(q.bounds.origin.x.0, target.origin.x.0)
+                && near(q.bounds.origin.y.0, target.origin.y.0)
+                && near(q.bounds.size.width.0, target.size.width.0)
+                && near(q.bounds.size.height.0, target.size.height.0)
+                && q.background.as_solid() == Some(color)
+        })
+    })
+}
+
 fn click_drawn(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
     let bounds = cx

@@ -199,6 +199,15 @@ on_off_row!(
     double_click_up
 );
 
+on_off_row!(
+    keep_subfolder_crumbs,
+    Icon::ChevronRight,
+    t!("settings.keep_subfolder_crumbs"),
+    Some(t!("settings.keep_subfolder_crumbs_desc")),
+    "keep-subfolder-crumbs",
+    keep_subfolder_crumbs
+);
+
 /// What back and forward move through.
 pub(super) fn nav_scope_options() -> [(NavScope, Cow<'static, str>); 2] {
     [

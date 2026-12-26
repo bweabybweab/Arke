@@ -145,6 +145,26 @@ fn split(
     right
 }
 
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn retained_crumbs_are_per_pane(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\projects\reports", 1);
+    fs.insert_dir(r"C:\projects", vec![dir("reports")]);
+    fs.insert_many(OTHER, 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\projects\reports");
+    let left = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &left, "start", loaded(r"C:\projects\reports"));
+    cx.simulate_resize(size(px(3000.), px(650.)));
+    path_bar::retain_crumbs(cx, true);
+    go(cx, &left, r"C:\projects");
+    split(&ws, &left, cx);
+    assert_eq!(
+        path_bar::crumbs(cx),
+        ["C:", "projects", "reports", "C:", "other"]
+    );
+}
+
 fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} drawn"))

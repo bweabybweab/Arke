@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Additional terms under section 7 of the license: see NOTICE.
 
-//! Selection checkboxes (Files and folders > Show checkboxes, off by default).
+//! Selection checkboxes (Browsing > Item check boxes, off by default).
 //!
-//! Same as Explorer's item checkboxes: a box appears left of the icon on hover or while something
-//! is selected. Clicking it toggles that item (like Ctrl+click) and never opens or starts a drag.
+//! A box appears beside the icon or replaces just the hovered or selected icon in Details and List.
+//! Clicking it toggles that item (like Ctrl+click) and never opens or starts a drag.
 //! Details view has a select-all box in the header (all, some, none); grid view puts it top-left.
 
 use gpui::{
@@ -13,7 +13,7 @@ use gpui::{
     svg,
 };
 
-use super::Explorer;
+use super::{Explorer, ViewMode};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::theme;
@@ -71,38 +71,71 @@ impl Explorer {
         SharedString::from(format!("item-{ix}"))
     }
 
-    /// Per-item checkbox. Always visible while something is selected, otherwise only on hover.
+    pub(super) fn checks_on_icons(&self) -> bool {
+        self.display.show_checkboxes
+            && self.display.checkboxes_on_icons
+            && !self.search.mode
+            && matches!(self.view_mode, ViewMode::Details | ViewMode::List)
+    }
+
+    pub(super) fn checkbox_gutter(&self) -> bool {
+        self.display.show_checkboxes && !self.checks_on_icons()
+    }
+
+    /// In the icon slot only this item's selection matters. Other views share the row's hover.
     pub(super) fn item_checkbox(
         &self,
         ix: usize,
         selected: bool,
+        icon: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let picking = if self.search.mode {
-            self.search_picked_some()
-        } else {
-            !self.selection.is_empty()
-        };
+        let on_icon = self.checks_on_icons();
         let state = if selected { Check::On } else { Check::Off };
+        let picking = !on_icon
+            && if self.search.mode {
+                self.search_picked_some()
+            } else {
+                !self.selection.is_empty()
+            };
+        let check = check_box(state, picking).debug_selector(move || format!("item-check-{ix}"));
         div()
             .id(("item-check", ix))
             .a11y(gpui::Role::CheckBox, rust_i18n::t!("a11y.select_item"))
             .aria_toggled(crate::a11y::toggled(selected))
             .flex_none()
-            .p(px(2.))
-            .m(px(-2.))
             .cursor_pointer()
-            .child(
-                check_box(state, picking)
-                    .debug_selector(move || format!("item-check-{ix}"))
-                    .group_hover(Self::check_group(ix), gpui::Styled::visible),
-            )
+            .map(|d| {
+                if !on_icon {
+                    return d.p(px(2.)).m(px(-2.)).child(
+                        check.group_hover(Self::check_group(ix), gpui::Styled::visible),
+                    );
+                }
+                let slot = d.relative().size(theme::icon());
+                let Some(icon) = icon else {
+                    return slot.child(check);
+                };
+                slot.group("selection-icon")
+                    .child(div().size_full().group_hover("selection-icon", gpui::Styled::invisible).child(icon))
+                    .child(check.absolute().top_0().left_0().group_hover("selection-icon", gpui::Styled::visible))
+            })
+            .when(on_icon && crate::prefs::point_to_select(), |d| {
+                d.on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                    if event.pressed_button.is_none() {
+                        this.press.hover_pick = None;
+                        cx.stop_propagation();
+                    }
+                }))
+            })
             // Handle it here so the row never sees it: no select-only, no drag, no open on double
             // click.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     this.take_list_press(window, cx);
+                    if on_icon {
+                        this.press.hover_pick = None;
+                    }
                     this.toggle_checked(ix, cx);
                 }),
             )

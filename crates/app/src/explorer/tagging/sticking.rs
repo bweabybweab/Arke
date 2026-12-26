@@ -230,6 +230,10 @@ impl Explorer {
                     this.tagging.carries = true;
                     cx.notify();
                 }))
+                // A checkbox can take the next press without a move reaching the row first.
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
+                    this.tagging.stroke = None;
+                }))
                 .children(mark)
                 .into_any_element(),
         )

@@ -109,6 +109,14 @@ impl Explorer {
             AppEvent::DriveNotLocked => self.restore_after_failed_drive(cx),
             AppEvent::DriveBroken { root, fault } => self.drive_is_broken(&root, &fault, cx),
             AppEvent::FolderGone { gone, to } => self.leave_gone_folder(&gone, to, cx),
+            AppEvent::TrailGone { generation, leaf } => {
+                if generation == self.dir_service.current_gen()
+                    && self.path_bar.trail.as_ref() == Some(&leaf)
+                {
+                    self.path_bar.trail = self.current_path().map(Path::to_path_buf);
+                    cx.notify();
+                }
+            }
             AppEvent::DriveUnlocked(path) => {
                 crate::drive_looks::set_locked(&path, false, cx);
                 cx.notify();
@@ -379,6 +387,7 @@ impl Explorer {
             }
             IoEvent::Delta { generation, delta } if generation == current => {
                 self.folder_contents_changed(cx);
+                self.check_trail_delta(generation, &delta);
                 self.apply_folder_delta(generation, delta, cx);
             }
             IoEvent::IsFile { generation, path } if generation == current => {
@@ -398,6 +407,41 @@ impl Explorer {
             // Stale results are dropped.
             _ => {}
         }
+    }
+
+    /// Watchers also report concealed items and case changes as removals. Check only the
+    /// branch we are showing, off the UI thread, before throwing away a return link.
+    fn check_trail_delta(&mut self, generation: Gen, delta: &arke_core::Delta) {
+        let Some(leaf) = self.path_bar.trail.as_deref() else {
+            return;
+        };
+        let Some(dir) = self.current_path().filter(|&dir| dir != leaf) else {
+            return;
+        };
+        let Some(name) = child_toward(dir, leaf) else {
+            return;
+        };
+        if let Some(entry) = delta.upserts.iter().find(|e| e.name == name) {
+            if !entry.is_dir_like() && !arke_core::archive_path::in_archive(leaf) {
+                self.path_bar.trail = Some(dir.to_path_buf());
+            }
+            return;
+        }
+        if !delta.removed.contains(&name) {
+            return;
+        }
+        let child = arke_core::site::canonical(dir.join(&*name));
+        let leaf = leaf.to_path_buf();
+        let fs = Arc::clone(&self.services.fs);
+        let tx = self.events_tx.clone();
+        spawn_thread("check-trail", move || {
+            if fs
+                .stat(&child)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                let _ = tx.send(AppEvent::TrailGone { generation, leaf });
+            }
+        });
     }
 
     /// Changes reported by the watcher of the folder shown.
@@ -716,6 +760,7 @@ impl Explorer {
         }
         self.error = None;
         self.error_action = None;
+        self.path_bar.trail = None;
         self.navigate(to, NavKind::New, cx);
     }
 
@@ -826,6 +871,7 @@ impl Explorer {
         let stepped = from.as_ref().is_some_and(|from| *from != to);
         self.history.commit(NavKind::New, from, &to);
         self.page = None;
+        self.path_bar.trail = None;
         self.model = None;
         self.selection = Selection::default();
         self.cursor = None;
@@ -871,6 +917,7 @@ impl Explorer {
         self.loading_task = None;
         // A refresh of a folder that has since become a file only shows the folder around it.
         let kind = if kind == NavKind::Refresh {
+            self.path_bar.trail = None;
             NavKind::New
         } else {
             self.open_file(path.clone(), cx);
@@ -940,6 +987,22 @@ impl Explorer {
         let previous = self.model.as_ref().map(|m| m.path.clone());
         // A page over the pane (Home) is what is left, not the folder under it.
         let from_page = self.page.is_some();
+        // Only a confirmed listing can replace the return links. Going up keeps the whole branch.
+        if self.display.keep_subfolder_crumbs
+            && (pending.fresh
+                || (from_page && pending.kind != NavKind::Refresh)
+                || self
+                    .path_bar
+                    .trail
+                    .as_deref()
+                    .is_none_or(|leaf| leaf != path && !arke_core::path::is_within(leaf, path)))
+        {
+            self.path_bar.trail = Some(if pending.path == path {
+                pending.path
+            } else {
+                path.to_path_buf()
+            });
+        }
         // Where the pane was: the page over it, else the folder.
         let from = self.here();
         let to = Location::Folder(path.to_path_buf());

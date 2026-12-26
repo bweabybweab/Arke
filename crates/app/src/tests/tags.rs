@@ -613,6 +613,42 @@ fn selected_names_of(cx: &mut VisualTestContext, view: &Entity<Explorer>) -> Vec
     view.update(cx, |v, _| selected_names(v))
 }
 
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn icon_checks_do_not_continue_a_released_tag_stroke(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    let previous = settings(cx);
+    let tag = make(cx, "Work");
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |s| {
+                    s.show_checkboxes = true;
+                    s.checkboxes_on_icons = true;
+                    s.single_click = true;
+                    s.point_to_select = true;
+                },
+                cx,
+            );
+        });
+        crate::prefs::apply(&SettingsStore::global(cx).read(cx).settings.clone(), cx);
+        TagStore::global(cx).update(cx, |store, cx| store.start_sticking(tag, cx));
+    });
+    cx.run_until_parked();
+    let a = name_at(cx, "name:a.txt");
+    let b = cx.debug_bounds("item-check-3").unwrap().center();
+    let c = name_at(cx, "name:c.txt");
+    cx.simulate_mouse_down(a, MouseButton::Left, Modifiers::none());
+    release_at(cx, b, Modifiers::none());
+    assert_eq!(tags_of(cx, &at("b.txt")), ["Work"]);
+    cx.simulate_mouse_move(b, None, Modifiers::none());
+    cx.simulate_mouse_down(b, MouseButton::Left, Modifiers::none());
+    release_at(cx, c, Modifiers::none());
+    cx.update(|_, cx| crate::prefs::apply(&previous, cx));
+    assert_eq!(selected_names_of(cx, &view), ["b.txt"]);
+    assert!(tags_of(cx, &at("c.txt")).is_empty());
+}
+
 /// With the keyboard Space sticks the tag on what is selected, and the arrows go on.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]

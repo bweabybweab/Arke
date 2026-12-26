@@ -15,6 +15,60 @@ fn rename(cx: &mut VisualTestContext, from: &str, to: &str) {
     });
 }
 
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn retained_crumbs_follow_renames_and_removal(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![dir("old")]);
+    fs.insert_many(r"C:\a\old", 1);
+    let (ws, cx) = setup_workspace(cx, Arc::clone(&fs), r"C:\a\old");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "start", loaded(r"C:\a\old"));
+    path_bar::retain_crumbs(cx, true);
+    view.update(cx, |v, cx| v.navigate(r"C:\a".into(), NavKind::New, cx));
+    wait_until(cx, &view, "parent", loaded(r"C:\a"));
+    fs.insert_many(r"C:\a\new", 1);
+    rename(cx, r"C:\a\old", r"C:\a\new");
+    assert_eq!(path_bar::crumbs(cx), ["C:", "a", "new"]);
+    path_bar::click_level(cx, "crumb-2");
+    wait_until(cx, &view, "renamed", loaded(r"C:\a\new"));
+    fs.remove_dir(Path::new(r"C:\a\new"));
+    view.update(cx, |v, cx| {
+        v.navigate(r"C:\a\new".into(), NavKind::Refresh, cx);
+    });
+    wait_until(cx, &view, "recovery", loaded(r"C:\a"));
+    assert_eq!(path_bar::crumbs(cx), ["C:", "a"]);
+    view.update(cx, |v, cx| v.navigate(r"C:\a\old".into(), NavKind::New, cx));
+    wait_until(cx, &view, "other child", loaded(r"C:\a\old"));
+    view.update(cx, |v, cx| v.navigate(r"C:\a".into(), NavKind::New, cx));
+    wait_until(cx, &view, "parent", loaded(r"C:\a"));
+    view.update(cx, |v, cx| v.relist_if_gone(&[r"C:\a\old".into()], cx));
+    assert_eq!(path_bar::crumbs(cx), ["C:", "a"]);
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn retained_crumbs_follow_two_renames_before_the_first_refresh(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a\b\child", 1);
+    fs.insert_many(r"C:\a\y\child", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a\b\child");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "child", loaded(r"C:\a\b\child"));
+    path_bar::retain_crumbs(cx, true);
+    path_bar::click_level(cx, "crumb-2");
+    wait_until(cx, &view, "parent", loaded(r"C:\a\b"));
+    cx.cx.update(|cx| {
+        for (from, to) in [(r"C:\a\b", r"C:\a\x"), (r"C:\a\x", r"C:\a\y")] {
+            crate::workspace::follow_rename_everywhere(Path::new(from), Path::new(to), cx);
+        }
+    });
+    wait_until(cx, &view, "final name", loaded(r"C:\a\y"));
+    assert_eq!(path_bar::crumbs(cx), ["C:", "a", "y", "child"]);
+    path_bar::click_level(cx, "crumb-3");
+    wait_until(cx, &view, "renamed child", loaded(r"C:\a\y\child"));
+}
+
 fn back_of(cx: &mut VisualTestContext, view: &Entity<Explorer>) -> Option<Location> {
     view.update(cx, |v, _| v.history.back_target().cloned())
 }

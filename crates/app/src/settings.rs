@@ -1298,6 +1298,8 @@ pub(crate) struct Settings {
     pub(crate) single_window: bool,
     /// What back and forward move through.
     pub(crate) nav_scope: NavScope,
+    /// Keep links to the subfolders just left in the address bar.
+    pub(crate) keep_subfolder_crumbs: bool,
     /// A two-finger swipe left or right on a precision touchpad goes back or forward (#70).
     pub(crate) swipe_nav: bool,
     /// Same-drive Recycle Bin moves done directly instead of through the Windows
@@ -1340,8 +1342,10 @@ pub(crate) struct Settings {
     /// An archive that is opened is a folder in Arke even when another program is the default for
     /// its type (#2069).
     pub(crate) archives_as_folders: bool,
-    /// Selection checkboxes to the left of items.
+    /// Show selection check boxes for items.
     pub(crate) show_checkboxes: bool,
+    /// In Details and List, show item check boxes in the icon's place.
+    pub(crate) checkboxes_on_icons: bool,
     /// The item count and the selection's summary in a thin status row under the list (#528).
     /// On by default; files from before it load with it on.
     pub(crate) status_chip: bool,
@@ -1349,6 +1353,8 @@ pub(crate) struct Settings {
     /// #1749). Kept as the switch it was, so an older version reads it: on groups by the sort
     /// column there, whatever [`group_by`](Self::group_by) says. Off: no groups.
     pub(crate) group_rows: bool,
+    /// Shade every second item in Details, independently of grouping.
+    pub(crate) alternate_details_rows: bool,
     /// With [`group_rows`](Self::group_rows) on: the column the groups follow; `None` follows the
     /// sort's own column, as the switch always did. An older version ignores it and keeps it.
     pub(crate) group_by: Option<SortBy>,
@@ -1613,6 +1619,7 @@ impl Default for Settings {
             win_e_opens_arke: false,
             single_window: true,
             nav_scope: NavScope::AcrossTabs,
+            keep_subfolder_crumbs: false,
             swipe_nav: true,
             fast_recycle: true,
             fast_copy: true,
@@ -1684,8 +1691,10 @@ impl Default for Settings {
             whats_new_previewed: None,
             open_with_extra: Vec::new(),
             show_checkboxes: false,
+            checkboxes_on_icons: false,
             status_chip: true,
             group_rows: false,
+            alternate_details_rows: false,
             group_by: None,
             group_folders_own: false,
             details_tree: false,
@@ -4639,6 +4648,35 @@ mod tests {
         s.set_dav_redirect("https://u@nas:443", cdn, false);
         assert!(!s.dav_redirects.contains_key("https://u@nas:443"));
         assert_eq!(s.dav_redirects.len(), 1);
+    }
+
+    #[test]
+    fn explorer_options_round_trip() {
+        let old: Settings = serde_json::from_str(r#"{"show_checkboxes":true}"#).unwrap();
+        let options = |s: &Settings| {
+            [
+                s.keep_subfolder_crumbs,
+                s.checkboxes_on_icons,
+                s.alternate_details_rows,
+            ]
+        };
+        assert!(old.show_checkboxes);
+        assert_eq!(options(&old), [false; 3]);
+        for flags in [
+            [true, false, false],
+            [false, true, false],
+            [false, false, true],
+        ] {
+            let saved = Settings {
+                keep_subfolder_crumbs: flags[0],
+                checkboxes_on_icons: flags[1],
+                alternate_details_rows: flags[2],
+                ..Settings::default()
+            };
+            let back: Settings = serde_json::from_value(to_file(&saved).unwrap()).unwrap();
+            assert_eq!(options(&back), flags);
+            assert!(!back.show_checkboxes);
+        }
     }
 
     /// #528: the status chip is on by default, also in a settings file from before it, and

@@ -511,6 +511,11 @@ pub(crate) enum AppEvent {
         gone: PathBuf,
         to: PathBuf,
     },
+    /// A watcher removal really took a retained breadcrumb away, rather than just hiding it.
+    TrailGone {
+        generation: Gen,
+        leaf: PathBuf,
+    },
     OpenFailed {
         path: PathBuf,
         error: crate::shell::ShellError,
@@ -1405,8 +1410,11 @@ pub(crate) struct Explorer {
 pub(crate) struct DisplayPrefs {
     /// Show extensions (settings).
     pub(crate) show_extensions: bool,
-    /// Checkboxes next to items (settings).
+    keep_subfolder_crumbs: bool,
+    /// Item check boxes and their placement in Details and List.
     pub(crate) show_checkboxes: bool,
+    checkboxes_on_icons: bool,
+    alternate_details_rows: bool,
     /// The status row at the paper's bottom, with the item count (settings, #528).
     pub(crate) status_chip: bool,
     /// The default grouping (settings): that of folders that never picked their own
@@ -1440,7 +1448,10 @@ impl DisplayPrefs {
     fn new(settings: &crate::settings::Settings) -> Self {
         Self {
             show_extensions: settings.show_extensions,
+            keep_subfolder_crumbs: settings.keep_subfolder_crumbs,
             show_checkboxes: settings.show_checkboxes,
+            checkboxes_on_icons: settings.checkboxes_on_icons,
+            alternate_details_rows: settings.alternate_details_rows,
             status_chip: settings.status_chip,
             group: settings.default_grouping(),
             show_thumbnails: settings.show_thumbnails,
@@ -1464,7 +1475,10 @@ impl DisplayPrefs {
         self.preview_pane = settings.preview_pane;
         self.search_in_path = top_bar::tabs_in_title_bar_of(settings);
         self.show_extensions = settings.show_extensions;
+        self.keep_subfolder_crumbs = settings.keep_subfolder_crumbs;
         self.show_checkboxes = settings.show_checkboxes;
+        self.checkboxes_on_icons = settings.checkboxes_on_icons;
+        self.alternate_details_rows = settings.alternate_details_rows;
         self.status_chip = settings.status_chip;
         self.show_thumbnails = settings.show_thumbnails;
         self.network_thumbnails = settings.network_thumbnails;
@@ -1866,6 +1880,13 @@ impl Explorer {
             }
             if settings.preview_pane && !self.display.preview_pane {
                 self.preview_cue.fire();
+            }
+            if self.display.keep_subfolder_crumbs != settings.keep_subfolder_crumbs {
+                self.path_bar.trail = self
+                    .model
+                    .as_ref()
+                    .filter(|_| settings.keep_subfolder_crumbs)
+                    .map(|m| m.path.clone());
             }
             self.display.follow(settings);
             self.tree_setting(settings.details_tree);

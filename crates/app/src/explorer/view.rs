@@ -529,7 +529,7 @@ impl Explorer {
             bar,
             window,
             details: self.view_mode == ViewMode::Details && !self.search.mode,
-            checkboxes: self.display.show_checkboxes,
+            checkboxes: self.checkbox_gutter(),
             columns_view: self.columns_active(),
             search: self.search.mode,
             // A split tab's preview pane is drawn once for the tab, not by each side.

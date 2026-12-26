@@ -3083,6 +3083,60 @@ settings.ui_scale:
   uk: Масштаб інтерфейсу
   sk: Mierka rozhrania
   cs: Měřítko rozhraní
+settings.checkboxes_on_icons:
+  en: Show check boxes in place of icons
+  zh-TW: 以核取方塊取代圖示
+  zh-CN: 用复选框替代图标
+  de: Kontrollkästchen statt Symbolen anzeigen
+  es: Mostrar casillas en lugar de iconos
+  pt-BR: Mostrar caixas de seleção no lugar dos ícones
+  ja: アイコンの代わりにチェック ボックスを表示する
+  ru: Показывать флажки вместо значков
+  fr: Afficher les cases à cocher à la place des icônes
+  ko: 아이콘 대신 확인란 표시
+  th: แสดงกล่องกาเครื่องหมายแทนไอคอน
+  vi: Hiện hộp kiểm thay cho biểu tượng
+  it: Mostra le caselle di controllo al posto delle icone
+  pl: Pokaż pola wyboru zamiast ikon
+  uk: Показувати прапорці замість піктограм
+  sk: Zobraziť začiarkavacie polia namiesto ikon
+  cs: Zobrazit zaškrtávací políčka místo ikon
+settings.checkboxes_on_icons_desc:
+  en: In Details and List, point to an icon to see its check box. Requires Browsing → Item check boxes.
+  zh-TW: 在詳細資料和清單檢視中，將指標移到圖示上即可看到核取方塊。需啟用「瀏覽 → 顯示核取方塊」。
+  zh-CN: 在详细信息和列表视图中，将指针移到图标上即可看到复选框。需启用“浏览 → 显示复选框”。
+  de: In Details und Liste mit der Maus auf ein Symbol zeigen, um sein Kontrollkästchen zu sehen. Erfordert Durchsuchen → Kontrollkästchen für Elemente.
+  es: En Detalles y Lista, apunta a un icono para ver su casilla. Requiere Exploración → Casillas de elementos.
+  pt-BR: Em Detalhes e Lista, aponte para um ícone para ver a caixa de seleção. Requer Navegação → Caixas de seleção de itens.
+  ja: 詳細と一覧では、アイコンにポインターを合わせるとチェック ボックスが表示されます。「閲覧 → 項目のチェック ボックス」をオンにしてください。
+  ru: В режимах «Таблица» и «Список» наведите указатель на значок, чтобы увидеть флажок. Включите «Просмотр → Флажки элементов».
+  fr: Dans Détails et Liste, pointez une icône pour voir sa case à cocher. Activez Navigation → Cases à cocher des éléments.
+  ko: 자세히 및 목록 보기에서 아이콘을 가리키면 확인란이 표시됩니다. 탐색 → 항목 확인란을 켜야 합니다.
+  th: ในมุมมองรายละเอียดและรายการ ให้ชี้ที่ไอคอนเพื่อดูกล่องกาเครื่องหมาย ต้องเปิด การเรียกดู → กล่องเลือกรายการ
+  vi: Trong chế độ Chi tiết và Danh sách, trỏ vào biểu tượng để xem hộp kiểm. Cần bật Duyệt → Hộp kiểm cho mục.
+  it: In Dettagli ed Elenco, punta a un’icona per vedere la casella di controllo. Attiva Esplorazione → Caselle di controllo degli elementi.
+  pl: W widokach Szczegóły i Lista wskaż ikonę, aby zobaczyć pole wyboru. Wymaga opcji Przeglądanie → Pola wyboru elementów.
+  uk: У режимах «Подробиці» та «Список» наведіть вказівник на піктограму, щоб побачити прапорець. Увімкніть «Перегляд → Прапорці вибору».
+  sk: V zobrazeniach Podrobnosti a Zoznam ukážte na ikonu, aby sa zobrazilo začiarkavacie pole. Vyžaduje Prehliadanie → Začiarkavacie polia položiek.
+  cs: V zobrazeních Podrobnosti a Seznam ukažte na ikonu a zobrazí se zaškrtávací políčko. Vyžaduje Procházení → Zaškrtávací políčka položek.
+settings.alternate_details_rows:
+  en: Shade alternate rows in Details view
+  zh-TW: 在詳細資料檢視中為交替列加上底色
+  zh-CN: 在详细信息视图中为隔行添加底色
+  de: In der Detailansicht jede zweite Zeile schattieren
+  es: Sombrear filas alternas en la vista Detalles
+  pt-BR: Sombrear linhas alternadas na exibição Detalhes
+  ja: 詳細表示で行の背景に交互に色を付ける
+  ru: Затенять каждую вторую строку в режиме «Таблица»
+  fr: Griser une ligne sur deux dans la vue Détails
+  ko: 자세히 보기에서 한 줄씩 번갈아 음영 표시
+  th: แรเงาสลับแถวในมุมมองรายละเอียด
+  vi: Tô nền các dòng xen kẽ trong chế độ Chi tiết
+  it: Ombreggia le righe alternate nella vista Dettagli
+  pl: Cieniuj co drugi wiersz w widoku Szczegóły
+  uk: Затіняти кожен другий рядок у режимі «Подробиці»
+  sk: V zobrazení Podrobnosti podfarbiť každý druhý riadok
+  cs: V zobrazení Podrobnosti podbarvit každý druhý řádek
 settings.file_icons:
   en: File icons
   zh-TW: 檔案圖示
@@ -5227,6 +5281,42 @@ settings.win_e_desc:
   uk: "Значок Провідника теж, якщо Windows на цьому ПК це дозволяє"
   sk: "Ikona Prieskumníka tiež, na počítačoch, kde to Windows povolí"
   cs: "Ikona Průzkumníku souborů také, na počítačích, kde to Windows povolí"
+settings.keep_subfolder_crumbs:
+  en: Keep subfolders in the address bar
+  zh-TW: 在網址列保留子資料夾
+  zh-CN: 在地址栏中保留子文件夹
+  de: Unterordner in der Adressleiste behalten
+  es: Mantener las subcarpetas en la barra de direcciones
+  pt-BR: Manter subpastas na barra de endereços
+  ja: アドレスバーにサブフォルダーを残す
+  ru: Оставлять вложенные папки в адресной строке
+  fr: Garder les sous-dossiers dans la barre d’adresse
+  ko: 주소 표시줄에 하위 폴더 유지
+  th: เก็บโฟลเดอร์ย่อยไว้ในแถบที่อยู่
+  vi: Giữ thư mục con trên thanh địa chỉ
+  it: Mantieni le sottocartelle nella barra degli indirizzi
+  pl: Zachowaj podfoldery na pasku adresu
+  uk: Залишати вкладені папки в адресному рядку
+  sk: Ponechať podpriečinky v paneli s adresou
+  cs: Ponechat podsložky v adresním řádku
+settings.keep_subfolder_crumbs_desc:
+  en: When you go up, keep links to the folders you just left.
+  zh-TW: 移至上層時，保留剛離開的資料夾連結。
+  zh-CN: 返回上级时，保留刚离开的文件夹的链接。
+  de: Beim Wechsel nach oben bleiben Links zu den gerade verlassenen Ordnern erhalten.
+  es: Al subir de nivel, conserva los enlaces a las carpetas que acabas de dejar.
+  pt-BR: Ao subir de nível, mantenha os links para as pastas de onde acabou de sair.
+  ja: 上の階層に移動したときに、直前に開いていたフォルダーへのリンクを残します。
+  ru: При переходе вверх сохранять ссылки на папки, из которых вы только что вышли.
+  fr: En remontant, conserver les liens vers les dossiers que vous venez de quitter.
+  ko: 상위 폴더로 이동할 때 방금 나간 폴더의 링크를 유지합니다.
+  th: เมื่อขึ้นไปยังโฟลเดอร์ระดับบน ให้เก็บลิงก์ไปยังโฟลเดอร์ที่เพิ่งออกมา
+  vi: Khi lên cấp trên, giữ liên kết đến các thư mục bạn vừa rời khỏi.
+  it: Quando sali di livello, conserva i collegamenti alle cartelle appena lasciate.
+  pl: Po przejściu wyżej zachowaj łącza do właśnie opuszczonych folderów.
+  uk: Під час переходу вгору зберігати посилання на папки, з яких ви щойно вийшли.
+  sk: Pri prechode vyššie ponechať odkazy na priečinky, ktoré ste práve opustili.
+  cs: Při přechodu výš ponechat odkazy na složky, které jste právě opustili.
 settings.nav_scope:
   en: "Back and forward"
   zh-TW: "上一頁／下一頁"

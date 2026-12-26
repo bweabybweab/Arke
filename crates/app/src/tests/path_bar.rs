@@ -35,6 +35,248 @@ pub(super) fn crumbs(cx: &mut VisualTestContext) -> Vec<String> {
         .collect()
 }
 
+pub(super) fn retain_crumbs(cx: &mut VisualTestContext, keep: bool) {
+    cx.update(|_, cx| {
+        SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|s| s.keep_subfolder_crumbs = keep, cx));
+    });
+    cx.run_until_parked();
+}
+
+pub(super) fn click_level(cx: &mut VisualTestContext, id: &'static str) {
+    let level = cx.debug_bounds(id).unwrap();
+    let label = gpui::point(level.right() - gpui::px(8.), level.center().y);
+    cx.simulate_click(label, gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn retained_crumbs_follow_the_current_branch(cx: &mut TestAppContext) {
+    const USERS: &str = r"C:\Users";
+    const USER: &str = r"C:\Users\aznoobnam";
+    const LEAF: &str = r"C:\Users\aznoobnam\Downloads";
+    let fs = FakeFs::new();
+    fs.insert_dir(USERS, vec![dir("aznoobnam"), dir("Public")]);
+    fs.insert_dir(USER, vec![dir("Downloads")]);
+    fs.insert_many(LEAF, 1);
+    fs.insert_many(r"C:\Users\Public", 1);
+    let (view, cx) = setup(cx, fs, Arc::default(), LEAF);
+    cx.simulate_resize(gpui::size(gpui::px(1900.), gpui::px(650.)));
+    wait_until(cx, &view, "start", loaded(LEAF));
+    retain_crumbs(cx, true);
+    let current = |cx: &mut VisualTestContext, path: &str, id: &'static str| {
+        wait_until(cx, &view, path, loaded(path));
+        assert_eq!(crumbs(cx), ["C:", "Users", "aznoobnam", "Downloads"]);
+        let label = cx.debug_bounds("crumb-current").unwrap();
+        assert!(
+            cx.debug_bounds(id).unwrap().contains(&label.center()),
+            "{path}"
+        );
+    };
+    click_level(cx, "crumb-1");
+    current(cx, USERS, "crumb-1");
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["aznoobnam"]);
+    cx.simulate_keystrokes("ctrl-l");
+    cx.run_until_parked();
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), USERS);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    click_level(cx, "crumb-2");
+    current(cx, USER, "crumb-2");
+    click_level(cx, "crumb-3");
+    current(cx, LEAF, "crumb-3");
+    for (key, path, id) in [
+        ("backspace", USER, "crumb-2"),
+        ("backspace", USERS, "crumb-1"),
+        ("alt-left", USER, "crumb-2"),
+        ("alt-right", USERS, "crumb-1"),
+    ] {
+        cx.simulate_keystrokes(key);
+        current(cx, path, id);
+    }
+    let generation = |v: &Explorer| v.model.as_ref().unwrap().generation;
+    let before = view.update(cx, |v, _| generation(v));
+    cx.simulate_keystrokes("f5");
+    wait_until(cx, &view, "refreshed", |v| {
+        loaded(USERS)(v) && generation(v) != before
+    });
+    current(cx, USERS, "crumb-1");
+    let before = view.update(cx, |v, cx| {
+        v.navigate(r"C:\missing".into(), NavKind::New, cx);
+        generation(v)
+    });
+    wait_until(cx, &view, "refused and relisted", |v| {
+        v.error.is_some() && loaded(USERS)(v) && generation(v) != before
+    });
+    current(cx, USERS, "crumb-1");
+    view.update(cx, |v, cx| {
+        v.navigate(r"C:\Users\Public".into(), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "sibling", loaded(r"C:\Users\Public"));
+    assert_eq!(crumbs(cx), ["C:", "Users", "Public"]);
+    click_level(cx, "crumb-1");
+    wait_until(cx, &view, "parent", loaded(USERS));
+    assert_eq!(crumbs(cx), ["C:", "Users", "Public"]);
+    for keep in [false, true] {
+        retain_crumbs(cx, keep);
+        assert_eq!(crumbs(cx), ["C:", "Users"]);
+    }
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn retained_crumbs_drop_a_removed_branch_but_not_a_hidden_one(cx: &mut TestAppContext) {
+    let root = Path::new(r"C:\projects");
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\projects\team\photos", 1);
+    let (view, cx) = setup(
+        cx,
+        Arc::clone(&fs),
+        Arc::default(),
+        r"C:\projects\team\photos",
+    );
+    wait_until(cx, &view, "leaf", loaded(r"C:\projects\team\photos"));
+    retain_crumbs(cx, true);
+    click_level(cx, "crumb-1");
+    wait_until(cx, &view, "parent", loaded(r"C:\projects"));
+    wait_watcher(&fs, root);
+    fs.add_entry(root, Entry::new("team", EntryKind::Dir, 0, None, 0x2));
+    fs.emit_changed(root, &["team"]);
+    wait_until(cx, &view, "hidden", |v| names(v).is_empty());
+    fs.add_entry(root, dir("team"));
+    fs.emit_changed(root, &["team"]);
+    wait_until(cx, &view, "unhidden", |v| names(v) == ["team"]);
+    assert_eq!(crumbs(cx), ["C:", "projects", "team", "photos"]);
+    fs.remove_dir(&root.join("team"));
+    fs.emit_changed(root, &["team"]);
+    wait_until(cx, &view, "removed", |v| names(v).is_empty());
+    wait_screen(cx, "removed branch disappears", |cx| {
+        crumbs(cx) == ["C:", "projects"]
+    });
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn retained_crumbs_never_link_to_a_folder_replaced_by_a_file(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a\child", 1);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\a\child");
+    wait_until(cx, &view, "folder", loaded(r"C:\a\child"));
+    retain_crumbs(cx, true);
+    fs.remove_dir(Path::new(r"C:\a\child"));
+    fs.add_file(Path::new(r"C:\a"), "child", 1);
+    cx.simulate_keystrokes("f5");
+    wait_until(cx, &view, "parent", loaded(r"C:\a"));
+    assert_eq!(crumbs(cx), ["C:", "a"]);
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["child"]);
+    assert!(shell.opened.lock().is_empty());
+
+    // The same replacement while its parent is open comes as a file upsert, not a removal.
+    let root = Path::new(r"C:\a");
+    fs.insert_many(r"C:\a\other", 1);
+    view.update(cx, |v, cx| {
+        v.navigate(r"C:\a\other".into(), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "other", loaded(r"C:\a\other"));
+    click_level(cx, "crumb-1");
+    wait_until(cx, &view, "parent", loaded(r"C:\a"));
+    assert_eq!(crumbs(cx), ["C:", "a", "other"]);
+    wait_watcher(&fs, root);
+    fs.remove_dir(&root.join("other"));
+    fs.add_file(root, "other", 1);
+    fs.emit_changed(root, &["other"]);
+    wait_screen(cx, "only the parent remains", |cx| {
+        crumbs(cx) == ["C:", "a"]
+    });
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "UNC paths")]
+fn retained_crumbs_keep_the_server_share_menu(cx: &mut TestAppContext) {
+    use arke_core::net::{STYPE_DISKTREE, Share};
+    let fs = FakeFs::new();
+    fs.insert_many(r"\\nas\team", 1);
+    let shell = Arc::new(FakeShell::default());
+    let shares = ["public", "team"].map(|name| Share {
+        name: name.into(),
+        kind: STYPE_DISKTREE,
+    });
+    *shell.net_probe.lock() = Some(Arc::new(SharesProbe(shares.into())));
+    let (view, cx) = setup(cx, fs, shell, r"\\nas\team");
+    wait_until(cx, &view, "share", loaded(r"\\nas\team"));
+    retain_crumbs(cx, true);
+    cx.dispatch_action(crate::explorer::GoUp);
+    wait_until(cx, &view, "server", loaded(r"\\nas"));
+    assert_eq!(crumbs(cx), ["nas", "team"]);
+    let share = cx.debug_bounds("crumb-1").unwrap();
+    let chevron = gpui::point(share.left() + gpui::px(10.), share.center().y);
+    for reader in [false, true] {
+        if reader {
+            screen::expand(cx, &t!("a11y.subfolders_of", name = "nas"));
+        } else {
+            cx.simulate_click(chevron, gpui::Modifiers::none());
+        }
+        wait_until(cx, &view, "shares", |v| {
+            v.path_popup_rows_for_test()
+                .is_some_and(|rows| rows.iter().map(|r| r.0.as_str()).eq(["public", "team"]))
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn retained_crumbs_overflow_keeps_the_current_folder(cx: &mut TestAppContext) {
+    let parent = r"C:\Users\Department\Projects\Reports";
+    let long = "Wide".repeat(38);
+    let leaf = format!(r"{parent}\{long}\Downloads");
+    let fs = FakeFs::new();
+    fs.insert_many(&leaf, 1);
+    fs.insert_dir(parent, vec![dir(&long)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), &leaf);
+    wait_until(cx, &view, "start", loaded(&leaf));
+    retain_crumbs(cx, true);
+    view.update(cx, |v, cx| v.navigate(parent.into(), NavKind::New, cx));
+    wait_until(cx, &view, "up", loaded(parent));
+    let mut folded = false;
+    for width in (6..=19).rev() {
+        cx.simulate_resize(gpui::size(gpui::px(width as f32 * 100.), gpui::px(650.)));
+        cx.run_until_parked();
+        let shown = crumbs(cx);
+        if cx.debug_bounds("crumb-more").is_none() || shown.contains(&long) {
+            continue;
+        }
+        assert_eq!(shown.last().unwrap(), "Reports");
+        assert!(cx.debug_bounds("crumb-current").unwrap().size.width > gpui::px(0.));
+        let mut missing: Vec<_> = ["C:", "Users", "Department", "Projects"]
+            .into_iter()
+            .filter(|name| !shown.iter().any(|s| s == name))
+            .collect();
+        if !missing.is_empty() {
+            assert!(folded, "descendants fold before any parent");
+        }
+        missing.extend([long.as_str(), "Downloads"]);
+        click_drawn(cx, "crumb-more");
+        let rows = view.update(cx, |v, _| v.path_popup_rows_for_test().unwrap());
+        assert_eq!(
+            rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+            missing
+        );
+        if missing.len() > 2 {
+            cx.simulate_keystrokes("up enter");
+            wait_until(cx, &view, "popup leaf", loaded(&leaf));
+            return;
+        }
+        folded = true;
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+    panic!("the narrow bar should fold ancestors too");
+}
+
 /// #1627: a web page's address goes to the browser, as in File Explorer, as it was typed. Arke
 /// doesn't take it for a WebDAV folder, and asks that site for nothing, also while it is typed. A
 /// saved WebDAV server's address and one with a user name still open here.

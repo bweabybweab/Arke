@@ -29,6 +29,44 @@ fn settings_with(
     (ws, cx)
 }
 
+#[gpui::test]
+fn explorer_options_reset_by_page(cx: &mut TestAppContext) {
+    let (_ws, cx) = settings_with(cx, |_| {});
+    let disabled = |cx: &mut VisualTestContext| {
+        screen::connect(cx);
+        screen::Screen::read(cx)
+            .with_role("Switch")
+            .find(|n| n.label() == t!("settings.checkboxes_on_icons"))
+            .unwrap()
+            .json()["aria"]["disabled"]
+            == true
+    };
+    settings_category(cx, &t!("settings.appearance"));
+    assert!(disabled(cx));
+    click_drawn(cx, "checkboxes-on-icons");
+    assert!(!settings(cx).checkboxes_on_icons);
+    settings_category(cx, &t!("settings.page_browsing"));
+    click_drawn(cx, "keep-subfolder-crumbs");
+    click_drawn(cx, "show-checkboxes");
+    settings_category(cx, &t!("settings.appearance"));
+    assert!(!disabled(cx));
+    click_drawn(cx, "checkboxes-on-icons");
+    click_drawn(cx, "alternate-details-rows");
+    assert!(settings(cx).checkboxes_on_icons && settings(cx).alternate_details_rows);
+    click_drawn(cx, "settings-reset-page");
+    click_drawn(cx, "settings-reset-confirm");
+    let after = settings(cx);
+    assert!(!after.checkboxes_on_icons && !after.alternate_details_rows);
+    assert!(after.keep_subfolder_crumbs && after.show_checkboxes);
+    click_drawn(cx, "checkboxes-on-icons");
+    settings_category(cx, &t!("settings.page_browsing"));
+    click_drawn(cx, "settings-reset-page");
+    click_drawn(cx, "settings-reset-confirm");
+    assert!(!settings(cx).keep_subfolder_crumbs && !settings(cx).show_checkboxes);
+    settings_category(cx, &t!("settings.appearance"));
+    assert!(disabled(cx) && settings(cx).checkboxes_on_icons);
+}
+
 /// Clicks what is drawn as `selector`.
 fn click_at(cx: &mut VisualTestContext, selector: String) {
     // Selectors are static strings; a few leaked ones in a test are harmless.

@@ -244,6 +244,124 @@ fn show(view: &Entity<Explorer>, cx: &mut VisualTestContext, mode: ViewMode) {
     assert_eq!(view.update(cx, |v, _| v.view_mode), mode);
 }
 
+fn point_at(cx: &mut VisualTestContext, id: &'static str) {
+    let at = cx.debug_bounds(id).unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    frame(cx);
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn icon_checks_are_independent(cx: &mut TestAppContext) {
+    use crate::theme;
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        DIR,
+        vec![
+            file("a.txt", 1),
+            file("b.txt", 1),
+            Entry::new("c.txt", EntryKind::Link { is_dir: false }, 1, None, REPARSE),
+        ],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), DIR);
+    wait_until(cx, &view, "load", loaded(DIR));
+    let selected = |cx: &mut VisualTestContext| view.update(cx, |v, _| selected_names(v));
+    let name_x = |cx: &mut VisualTestContext| cx.debug_bounds("name:a.txt").unwrap().left();
+    for mode in [ViewMode::Details, ViewMode::List] {
+        show(&view, cx, mode);
+        frame(cx);
+        let start = name_x(cx);
+        change_settings(cx, |s| {
+            s.show_checkboxes = true;
+            s.checkboxes_on_icons = true;
+        });
+        point_at(cx, "name:a.txt");
+        assert_eq!(name_x(cx), start);
+        assert!(!paints_fill(cx, "item-check-0", theme::surface()));
+        point_at(cx, "item-check-0");
+        assert!(paints_fill(cx, "item-check-0", theme::surface()));
+        assert!(!paints_fill(cx, "item-check-1", theme::surface()));
+        click_drawn(cx, "item-check-0");
+        point_at(cx, "name:b.txt");
+        assert!(paints_fill(cx, "item-check-0", theme::signal()));
+        let marks = frame(cx);
+        assert!(marks["b.txt"].contains("icon: type"));
+        assert!(marks["c.txt"].contains("link arrow"));
+        for id in ["item-check-1", "item-check-2"] {
+            assert!(!paints_fill(cx, id, theme::surface()));
+            assert!(!paints_fill(cx, id, theme::signal()));
+        }
+        point_at(cx, "item-check-1");
+        assert!(paints_fill(cx, "item-check-1", theme::surface()));
+        click_drawn(cx, "item-check-1");
+        assert_eq!(selected(cx), ["a.txt", "b.txt"]);
+        click_drawn(cx, "item-check-0");
+        point_at(cx, "name:c.txt");
+        assert_eq!(selected(cx), ["b.txt"]);
+        assert!(frame(cx)["a.txt"].contains("icon: type"));
+        assert!(!paints_fill(cx, "item-check-0", theme::surface()));
+        assert_eq!(name_x(cx), start);
+        if mode == ViewMode::Details {
+            screen::connect(cx);
+            assert!(
+                screen::Screen::read(cx).with_role("CheckBox").any(|n| {
+                    n.label() == t!("checks.select_all") && n.toggled() == Some("Mixed")
+                })
+            );
+            click_drawn(cx, "header-check");
+            assert_eq!(selected(cx), ["a.txt", "b.txt", "c.txt"]);
+            click_drawn(cx, "header-check");
+        } else {
+            click_drawn(cx, "item-check-1");
+        }
+        assert!(selected(cx).is_empty());
+        let from = cx.debug_bounds("item-check-0").unwrap().center();
+        let to = cx.debug_bounds("name:c.txt").unwrap().center();
+        cx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), Modifiers::none());
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| cx.has_active_drag()));
+        assert!(!view.update(cx, |v, _| v.marquee_started_for_test()));
+        cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+        assert_eq!(selected(cx), ["a.txt"]);
+        check_point_selection(&view, cx);
+        click_drawn(cx, "item-check-0");
+        click_drawn(cx, "item-check-1");
+        change_settings(cx, |s| s.checkboxes_on_icons = false);
+        frame(cx);
+        assert!(name_x(cx) > start);
+        change_settings(cx, |s| {
+            s.checkboxes_on_icons = true;
+            s.show_checkboxes = false;
+        });
+        frame(cx);
+        assert_eq!(name_x(cx), start);
+        assert!(cx.debug_bounds("item-check-0").is_none());
+    }
+    assert!(shell.opened.lock().is_empty());
+}
+
+fn check_point_selection(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
+    let previous = settings(cx);
+    let mut pointing = previous.clone();
+    pointing.single_click = true;
+    pointing.point_to_select = true;
+    cx.update(|_, cx| crate::prefs::apply(&pointing, cx));
+    frame(cx);
+    point_at(cx, "name:b.txt");
+    point_at(cx, "item-check-1");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["a.txt"]);
+    click_drawn(cx, "item-check-1");
+    assert_eq!(
+        view.update(cx, |v, _| selected_names(v)),
+        ["a.txt", "b.txt"]
+    );
+    cx.update(|_, cx| crate::prefs::apply(&previous, cx));
+}
+
 /// A row of names and small icons.
 const ROW: Room = Room {
     app: false,

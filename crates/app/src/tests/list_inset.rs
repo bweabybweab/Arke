@@ -47,6 +47,105 @@ fn open_list(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestConte
     (view, cx)
 }
 
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn alternate_details_rows_follow_item_order(cx: &mut TestAppContext) {
+    use crate::explorer::ViewMode;
+    use gpui::{ScrollDelta, ScrollEvent};
+    let fs = FakeFs::new();
+    let files = (0..60)
+        .map(|i| file(&format!("file-{i:02}.txt"), 60 - i))
+        .collect();
+    fs.insert_dir(r"C:\rows", files);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\rows");
+    wait_until(cx, &view, "load", loaded(r"C:\rows"));
+    cx.simulate_resize(gpui::size(px(1300.), px(700.)));
+    let set = |cx: &mut VisualTestContext, stripes, groups| {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(
+                    |s| {
+                        s.alternate_details_rows = stripes;
+                        s.group_rows = groups;
+                    },
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+    };
+    let gray = theme::alternate_row();
+    assert_ne!(gray, theme::wash());
+    let striped = |cx: &mut VisualTestContext| {
+        assert!(!paints_fill(cx, "row-wash-0", gray));
+        assert!(paints_fill(cx, "row-wash-1", gray));
+        assert!(!paints_fill(cx, "row-wash-2", gray));
+    };
+    set(cx, true, false);
+    striped(cx);
+    let row = drawn(cx, "row-1");
+    let beside = point(row.left() - px(4.), row.center().y);
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    assert!(paints_fill(cx, "row-wash-1", theme::wash()));
+    cx.simulate_click(row.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(paints_fill(cx, "row-wash-1", theme::list_selection(true)));
+    cx.simulate_mouse_move(beside, None, Modifiers::none());
+    cx.simulate_click(beside, Modifiers::none());
+    cx.run_until_parked();
+    striped(cx);
+
+    let scroll = |cx: &mut VisualTestContext, rows: f32| {
+        cx.simulate_event(ScrollEvent {
+            position: beside,
+            delta: ScrollDelta::Pixels(point(px(0.), row.size.height * rows)),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+    };
+    let before = drawn(cx, "row-5");
+    assert!(paints_fill(cx, "row-wash-5", gray));
+    scroll(cx, -3.);
+    assert_eq!(
+        drawn(cx, "row-5").top(),
+        before.top() - row.size.height * 3.
+    );
+    assert!(paints_fill(cx, "row-wash-5", gray));
+    assert!(!paints_fill(cx, "row-wash-4", gray));
+    scroll(cx, 3.);
+    let by_size = SortSpec::by(SortColumn::Size, true, false);
+    view.update(cx, |v, cx| v.set_sort(by_size, cx));
+    wait_until(cx, &view, "sort", |v| {
+        v.model.as_ref().is_some_and(|m| m.sorted_by == by_size)
+    });
+    // Sorting and changing views keep the cursor visible, not necessarily the first row.
+    cx.simulate_keystrokes("home");
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(drawn(cx, "row-1").contains(&drawn(cx, "name:file-58.txt").center()));
+    striped(cx);
+    set(cx, true, true);
+    assert!(view.update(cx, |v, _| v.groups().is_some()));
+    assert!(drawn(cx, "row-1").top() > row.top());
+    striped(cx);
+    set(cx, true, false);
+    for mode in [ViewMode::List, ViewMode::Columns, ViewMode::Details] {
+        view.update(cx, |v, cx| v.pick_view_mode(mode, cx));
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(view.update(cx, |v, _| v.view_mode), mode);
+        assert_eq!(
+            paints_fill(cx, "row-wash-1", gray),
+            mode == ViewMode::Details,
+            "{mode:?}"
+        );
+    }
+    set(cx, false, false);
+    assert!(!paints_fill(cx, "row-wash-1", gray));
+}
+
 /// Rows keep their height (pitch); their highlight is as wide as the row but inset at its top
 /// and bottom, so two neighbouring highlights show a gap of twice the inset. The rows start the
 /// density's inset in from the paper's left edge, which touches the sidebar.

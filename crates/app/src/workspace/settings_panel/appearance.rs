@@ -117,6 +117,29 @@ pub(super) fn file_icons(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEle
     )
 }
 
+pub(super) fn checkboxes_on_icons(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("settings.checkboxes_on_icons"),
+        Some(t!("settings.checkboxes_on_icons_desc")),
+        crate::components::Switch::new("checkboxes-on-icons", p.s.checkboxes_on_icons)
+            .key_stop()
+            .disabled(!p.s.show_checkboxes)
+            .on_toggle(|on, _, cx| set(cx, |s| s.checkboxes_on_icons = on))
+            .into_any_element(),
+    )
+}
+
+pub(super) fn alternate_details_rows(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::ViewList,
+        t!("settings.alternate_details_rows"),
+        None,
+        super::rows::switch("alternate-details-rows", p.s.alternate_details_rows, |s| {
+            s.alternate_details_rows = !s.alternate_details_rows;
+        }),
+    )
+}
+
 /// The materials of the sidebar and the top bar (Windows 11 only).
 pub(super) fn material_options() -> [(Material, Cow<'static, str>); 4] {
     [

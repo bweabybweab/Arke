@@ -365,6 +365,14 @@ impl Explorer {
             focused,
             drop_ok.as_ref().map(Rc::clone),
         )
+        .when(
+            self.display.alternate_details_rows
+                && !self.search.mode
+                && self.view_mode == ViewMode::Details
+                && !is_selected
+                && ix % 2 == 1,
+            |d| d.bg(theme::alternate_row()),
+        )
         .group_drag_over::<TagDrag>(group.clone(), tag_over);
         // The row's wash draws the highlight of a folder or program row; a file inside an expanded
         // folder passes drops to that folder and isn't highlighted itself.
@@ -600,6 +608,8 @@ impl Explorer {
         let columns = self.columns_active();
         // The List view's rows are the name alone.
         let cells = !columns && !self.flow_active();
+        let on_icons = self.checks_on_icons();
+        let gutter = self.checkbox_gutter();
         let rows = range
             .filter_map(|ix| entries.get(ix).map(|entry| (ix, entry)))
             .enumerate()
@@ -613,10 +623,14 @@ impl Explorer {
                     .map(|(_, rename)| rename.clone());
                 let is_selected = self.selection.contains(&entry.name);
                 let is_cursor = cursor == Some(ix) && !(single && is_selected);
-                let check = self
-                    .display
-                    .show_checkboxes
-                    .then(|| self.item_checkbox(ix, is_selected, cx));
+                let check = gutter.then(|| self.item_checkbox(ix, is_selected, None, cx));
+                let icon =
+                    || decor.visual(entry, theme::icon(), theme::icon(), self.measured.ui_scale);
+                let visual = if on_icons {
+                    self.item_checkbox(ix, is_selected, (!is_selected).then(icon), cx)
+                } else {
+                    icon()
+                };
                 // Where an input method's composition shows (`list_ime.rs`).
                 let ime_anchor = (focused && cursor == Some(ix)).then(|| self.ime_anchor_probe());
                 self.row_shell(ix, is_selected, is_cursor, focused, cx)
@@ -630,17 +644,7 @@ impl Explorer {
                     .child(
                         self.name_block()
                             .children(check)
-                            .child(self.tree_lead(
-                                ix,
-                                entry,
-                                decor.visual(
-                                    entry,
-                                    theme::icon(),
-                                    theme::icon(),
-                                    self.measured.ui_scale,
-                                ),
-                                cx,
-                            ))
+                            .child(self.tree_lead(ix, entry, visual, cx))
                             .child(self.name_column(ix, entry, rename_input, &decor, cx)),
                     )
                     .when(columns, |d| d.children(Self::column_row_tail(entry)))
@@ -975,7 +979,7 @@ impl Explorer {
                 .absolute()
                 .top(theme::s_6())
                 .left(theme::s_6())
-                .child(self.item_checkbox(ix, is_selected, cx))
+                .child(self.item_checkbox(ix, is_selected, None, cx))
         })
     }
 
@@ -1690,7 +1694,7 @@ impl Explorer {
         let check = self
             .display
             .show_checkboxes
-            .then(|| self.item_checkbox(ix, is_selected, cx));
+            .then(|| self.item_checkbox(ix, is_selected, None, cx));
         self.row_shell(ix, is_selected, is_cursor, focused, cx)
             .a11y_item(ix, is_selected, cursor == Some(ix), || {
                 self.row_a11y_label(&name, entry, decor, Some((hit, location.as_str())))
