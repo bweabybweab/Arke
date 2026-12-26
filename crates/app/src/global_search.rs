@@ -41,8 +41,13 @@ use gpui::{App, AppContext, Context, Entity, Global, Subscription, Task};
 use crate::settings::SettingsStore;
 use crate::shell::{PlaceKind, Shell};
 
+#[cfg(windows)]
+mod everything;
+
 /// Visited items at most added to one query's results.
 const FRECENT_MAX: usize = 32;
+#[cfg(windows)]
+const PROBE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Ranking signals: the visit history plus the profile and system folders (from the environment,
 /// read once).
@@ -96,7 +101,8 @@ static NET_SERVICES: parking_lot::RwLock<Vec<Arc<IndexService>>> =
 
 /// The local drives' index (a service per drive), for searches on background threads (see
 /// [`indexed_tree`]). Weak: turning global search off drops the services, and with them this.
-static LOCAL_SERVICE: parking_lot::RwLock<Weak<IndexSet>> = parking_lot::RwLock::new(Weak::new());
+static LOCAL_SERVICE: parking_lot::RwLock<Option<Weak<LocalSearch>>> =
+    parking_lot::RwLock::new(None);
 
 /// Everything below `dir` from the index of the drive or network location it is in, handed to
 /// `found` as found, so a search there doesn't walk all of it (#563); `None` when no current
@@ -119,8 +125,8 @@ pub(crate) fn indexed_tree(
             return tree;
         }
     }
-    let local = LOCAL_SERVICE.read().upgrade()?;
-    local.items_under(dir, show_hidden, cancel, found)
+    let local = LOCAL_SERVICE.read().as_ref()?.upgrade()?;
+    local.native.items_under(dir, show_hidden, cancel, found)
 }
 
 /// Index of one network location.
@@ -134,6 +140,132 @@ pub(crate) struct NetIndex {
     /// otherwise the cache is used
     pub(crate) awake: bool,
     worker: Option<Task<()>>,
+}
+
+pub(crate) struct LocalSearch {
+    native: Arc<IndexSet>,
+    native_roots: Vec<PathBuf>,
+    retired: Arc<AtomicBool>,
+    #[cfg(windows)]
+    external: Option<Arc<everything::Source>>,
+}
+
+impl LocalSearch {
+    pub(crate) fn everything_roots(&self) -> &[PathBuf] {
+        #[cfg(windows)]
+        if let Some(source) = &self.external {
+            return &source.roots;
+        }
+        &[]
+    }
+
+    pub(crate) fn current(&self) -> bool {
+        !self.retired.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        #[cfg(windows)]
+        if let Some(source) = &self.external {
+            return source.failed.load(Ordering::Acquire);
+        }
+        false
+    }
+
+    pub(crate) fn search_until(
+        &self,
+        query: &str,
+        clock: iq::Clock,
+        wanted: Wanted,
+        limit: usize,
+        show_hidden: bool,
+        signals: &arke_core::rank::RankSignals,
+        cancel: &AtomicBool,
+    ) -> Option<(Vec<IndexHit>, bool)> {
+        if !self.current() || cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let hits = self
+            .native
+            .search_until(query, clock, wanted, limit, show_hidden, cancel)?;
+        #[cfg(not(windows))]
+        let _ = signals;
+        #[cfg(windows)]
+        if let Some(source) = &self.external {
+            if self.failed() {
+                return Some((hits, true));
+            }
+            let parsed = iq::Query {
+                names: wanted.names,
+                best: wanted.best,
+                ..iq::Query::parse(query, clock)
+            };
+            let result = source.search(&parsed, limit, show_hidden, signals, cancel);
+            if !self.current() || cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            return match result {
+                Ok((extra, incomplete)) => Some((
+                    arke_core::rank::merge(hits, extra, &parsed, signals, limit),
+                    incomplete,
+                )),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => None,
+                Err(_) => {
+                    if !source.failed.swap(true, Ordering::AcqRel) {
+                        let _ = source.failure.try_send(());
+                    }
+                    Some((hits, true))
+                }
+            };
+        }
+        Some((hits, false))
+    }
+}
+
+#[cfg(windows)]
+fn partition(
+    roots: Vec<PathBuf>,
+    filesystem: impl Fn(&std::path::Path) -> Option<String>,
+    probe: impl FnOnce(&[(u8, bool)]) -> std::io::Result<Vec<u8>>,
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let letters: Vec<_> = roots
+        .iter()
+        .filter_map(|root| {
+            let drive = drive_of(root)? as u8;
+            let fs = filesystem(root)?;
+            let ntfs = fs.eq_ignore_ascii_case("NTFS");
+            (ntfs || fs.eq_ignore_ascii_case("ReFS")).then_some((drive, ntfs))
+        })
+        .collect();
+    if letters.is_empty() {
+        return (roots, Vec::new());
+    }
+    let covered = probe(&letters).unwrap_or_default();
+    roots
+        .into_iter()
+        .partition(|r| !drive_of(r).is_some_and(|d| covered.contains(&(d as u8))))
+}
+
+#[cfg(windows)]
+fn ownership(
+    roots: Vec<PathBuf>,
+    shell: &dyn Shell,
+    cancel: &AtomicBool,
+) -> (
+    Vec<PathBuf>,
+    Option<(Vec<PathBuf>, arke_core::dirsize::Profiles)>,
+) {
+    let Some(profiles) = crate::platform::sys::search_service_profiles() else {
+        return (roots, None);
+    };
+    let (native, external) = partition(
+        roots,
+        |r| shell.volume_info(r).map(|v| v.file_system),
+        |letters| crate::platform::everything::indexed_drives(letters, cancel),
+    );
+    (
+        native,
+        (!external.is_empty()).then_some((external, profiles)),
+    )
 }
 
 pub(crate) struct GlobalSearch {
@@ -151,7 +283,21 @@ pub(crate) struct GlobalSearch {
     roots: Roots,
     cache: Option<PathBuf>,
     enabled: bool,
-    service: Option<Arc<IndexSet>>,
+    service: Option<Arc<LocalSearch>>,
+    everything: bool,
+    generation: CancelOnDrop,
+    /// Disconnected once the previous generation's native caches can be reopened.
+    retiring: Option<flume::Receiver<()>>,
+    #[cfg(windows)]
+    probe: Option<Task<()>>,
+    #[cfg(windows)]
+    coverage_timer: Option<Task<()>>,
+    #[cfg(windows)]
+    refresh_timer: Option<Task<()>>,
+    #[cfg(windows)]
+    retry_after: Option<std::time::Instant>,
+    #[cfg(windows)]
+    returned: Vec<PathBuf>,
     /// The "this PC" searches on screen: every index started here tells them of the changes that
     /// concern them (#2343). Outlives the indexes, so one that is started over finds them.
     searches: Arc<OpenSearches>,
@@ -215,6 +361,19 @@ impl GlobalSearch {
                 roots,
                 cache,
                 enabled: false,
+                everything: false,
+                generation: CancelOnDrop(Arc::default()),
+                retiring: None,
+                #[cfg(windows)]
+                probe: None,
+                #[cfg(windows)]
+                coverage_timer: None,
+                #[cfg(windows)]
+                refresh_timer: None,
+                #[cfg(windows)]
+                retry_after: None,
+                #[cfg(windows)]
+                returned: Vec::new(),
                 service: None,
                 searches: Arc::default(),
                 status: IndexStatus::default(),
@@ -238,6 +397,7 @@ impl GlobalSearch {
     /// write.
     fn save_before_quit(&mut self, cx: &mut Context<Self>) -> impl Future<Output = ()> + use<> {
         let local = self.service.clone();
+        let retiring = self.retiring.clone();
         let services: Vec<Arc<IndexService>> = self
             .net
             .iter()
@@ -246,13 +406,16 @@ impl GlobalSearch {
             .collect();
         let background = cx.background_executor().clone();
         async move {
+            if let Some(retiring) = retiring {
+                let _ = retiring.recv_async().await;
+            }
             if local.is_none() && services.is_empty() {
                 return;
             }
             background
                 .spawn(async move {
                     if let Some(local) = local {
-                        local.save_changes();
+                        local.native.save_changes();
                     }
                     for service in services {
                         service.save_changes();
@@ -260,6 +423,62 @@ impl GlobalSearch {
                 })
                 .await;
         }
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn inject_everything(
+        &mut self,
+        query: fn(
+            &str,
+            BestBy,
+            &AtomicBool,
+            &mut dyn FnMut(crate::platform::everything::Item) -> bool,
+        ) -> std::io::Result<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        self.generation = CancelOnDrop(Arc::default());
+        self.worker = None;
+        let native = IndexSet::start(
+            Arc::clone(&self.fs),
+            local_index_options(
+                vec![],
+                vec![],
+                None,
+                None,
+                can_build(false),
+                false,
+                vec![],
+                Default::default(),
+            ),
+            || {},
+        );
+        let (tx, rx) = flume::bounded(1);
+        let mut source = everything::Source::new(
+            vec![r"C:\".into()],
+            Arc::clone(&self.fs),
+            arke_core::dirsize::Profiles {
+                dir: r"C:\Users".into(),
+                mine: None,
+            },
+            Default::default(),
+            tx,
+        );
+        source.query = query;
+        self.worker = Some(cx.spawn(async move |this, cx| {
+            if rx.recv_async().await.is_ok() {
+                let _ = this.update(cx, Self::refresh_status);
+            }
+        }));
+        self.service = Some(Arc::new(LocalSearch {
+            native: Arc::new(native),
+            native_roots: Vec::new(),
+            retired: Arc::clone(&self.generation.0),
+            external: Some(Arc::new(source)),
+        }));
+        self.watch_everything(cx);
+        self.refresh_status(cx);
+        self.searches.all_changed();
+        cx.notify();
     }
 
     pub(crate) fn global(cx: &App) -> Option<Entity<Self>> {
@@ -308,57 +527,194 @@ impl GlobalSearch {
         } else {
             Vec::new()
         };
-        let same_drives = skip == self.skip_build_dirs && scope.0 == self.skipped_drives;
-        let added_back = settings.search_defaults_added_back.clone();
-        if added_back != self.added_back {
-            // Default exclusions added back or taken again: the index there is is brought in
-            // line, no rebuild (a service started over below starts with them).
-            if same_drives && let Some(service) = &self.service {
-                service.set_defaults_added_back(&added_back);
-            }
-            self.added_back = added_back;
-        }
-        if same_drives
-            && scope.1 != self.excluded
-            && let Some(service) = &self.service
-        {
-            // Only the folders left out: what is inside them is taken out of the index there is
-            // (or listed again), no rebuild, and Settings keeps its list of the busiest folders.
-            self.excluded = scope.1;
-            service.set_excluded(self.excluded.clone());
-        } else if !same_drives || scope.1 != self.excluded {
-            // Build-folder skipping or excluded drives changed: start over, the index scope is
-            // different.
-            self.skip_build_dirs = skip;
-            (self.skipped_drives, self.excluded) = scope;
+        let everything = cfg!(windows)
+            && want
+            && settings.search_everything
+            && matches!(self.roots, Roots::LocalDrives);
+        let drives_changed = skip != self.skip_build_dirs || scope.0 != self.skipped_drives;
+        let rules_changed =
+            scope.1 != self.excluded || settings.search_defaults_added_back != self.added_back;
+        let restart = want != self.enabled
+            || everything != self.everything
+            || drives_changed
+            || (rules_changed && self.service.is_none());
+        if skip != self.skip_build_dirs {
             self.net.clear();
-            if self.enabled {
-                self.service = None;
-                self.worker = None;
-                self.status = IndexStatus::default();
-                self.start(cx);
-            }
         }
-        self.sync_net(&want_net, cx);
-        if want == self.enabled {
-            return;
-        }
+        self.skip_build_dirs = skip;
+        (self.skipped_drives, self.excluded) = scope;
+        self.added_back
+            .clone_from(&settings.search_defaults_added_back);
+        self.everything = everything;
         self.enabled = want;
-        // Off: dropping the service stops the walk and the watcher.
-        self.service = None;
-        self.worker = None;
-        self.status = IndexStatus::default();
-        self.publish_services();
-        if want {
-            self.start(cx);
-        } else {
-            // Nothing to list any more.
+        if restart {
+            self.restart(false, cx);
+        } else if rules_changed && let Some(local) = &self.service {
+            local.native.set_defaults_added_back(&self.added_back);
+            local.native.set_excluded(self.excluded.clone());
+            #[cfg(windows)]
+            if let Some(source) = &local.external {
+                self.generation = CancelOnDrop(Arc::default());
+                *source.rules.write() = Arc::new(arke_core::index::BuildRules {
+                    skip_build_dirs: skip,
+                    excluded: self.excluded.clone(),
+                    defaults: default_exclusions(true, &self.added_back),
+                    ..Default::default()
+                });
+                self.service = Some(Arc::new(LocalSearch {
+                    native: Arc::clone(&local.native),
+                    native_roots: local.native_roots.clone(),
+                    external: Some(Arc::clone(source)),
+                    retired: Arc::clone(&self.generation.0),
+                }));
+                self.watch_everything(cx);
+            }
             self.searches.all_changed();
         }
+        self.sync_net(&want_net, cx);
+    }
+
+    #[cfg(windows)]
+    fn watch_everything(&mut self, cx: &mut Context<Self>) {
+        self.probe = None;
+        self.coverage_timer = self.everything.then(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(PROBE_INTERVAL).await;
+                    if this.update(cx, Self::recheck_everything).is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+        let Some(source) = self
+            .service
+            .as_ref()
+            .and_then(|local| local.external.clone())
+        else {
+            self.refresh_timer = None;
+            return;
+        };
+        let retired = Arc::clone(&self.generation.0);
+        let searches = Arc::clone(&self.searches);
+        self.refresh_timer = Some(cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                if retired.load(Ordering::Acquire) {
+                    break;
+                }
+                let searches = Arc::clone(&searches);
+                let source = Arc::clone(&source);
+                let cancel = Arc::clone(&retired);
+                cx.background_executor()
+                    .spawn(async move {
+                        if !cancel.load(Ordering::Acquire) && !source.failed.load(Ordering::Acquire)
+                        {
+                            searches.refresh_external(|path| source.present(path, &cancel));
+                        }
+                    })
+                    .await;
+            }
+        }));
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn recheck_everything(&mut self, cx: &mut Context<Self>) {
+        if !self.everything
+            || self.service.is_none()
+            || self.probe.is_some()
+            || self
+                .retry_after
+                .is_some_and(|until| cx.background_executor().now() < until)
+        {
+            return;
+        }
+        let shell = Arc::clone(&self.shell);
+        let skipped = self.skipped_drives.clone();
+        let cancel = Arc::clone(&self.generation.0);
+        let (tx, rx) = flume::bounded(1);
+        crate::explorer::spawn_thread("everything-drives", move || {
+            let roots = without_skipped(local_drives(shell.as_ref()), &skipped);
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
+            let (native, external) = ownership(roots, shell.as_ref(), &cancel);
+            if !cancel.load(Ordering::Acquire) {
+                let _ = tx.send((native, external.map_or_default(|(roots, _)| roots)));
+            }
+        });
+        self.probe = Some(cx.spawn(async move |this, cx| {
+            let result = rx.recv_async().await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(task) = this.probe.take() {
+                    task.detach();
+                }
+                if let Ok((native, external)) = result
+                    && let Some(local) = &this.service
+                {
+                    let same = |a: &[PathBuf], b: &[PathBuf]| {
+                        a.len() == b.len()
+                            && a.iter()
+                                .all(|p| b.iter().any(|q| arke_core::path::same(p, q)))
+                    };
+                    if !same(&native, &local.native_roots)
+                        || !same(&external, local.everything_roots())
+                    {
+                        this.restart(false, cx);
+                    }
+                }
+            });
+        }));
+    }
+
+    fn restart(&mut self, bypass: bool, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        {
+            self.coverage_timer = None;
+            self.refresh_timer = None;
+            self.probe = None;
+            if bypass {
+                self.retry_after = Some(cx.background_executor().now() + PROBE_INTERVAL);
+            }
+            if let Some(local) = &self.service {
+                for root in local.everything_roots() {
+                    if !self.returned.contains(root) {
+                        self.returned.push(root.clone());
+                    }
+                }
+            }
+        }
+        self.generation = CancelOnDrop(Arc::default());
+        self.worker = None;
+        if let Some(local) = self.service.take() {
+            let (done, wait) = flume::bounded(0);
+            self.retiring = Some(wait);
+            crate::explorer::spawn_thread("index-retire", move || {
+                local.native.retire();
+                drop(done);
+            });
+        }
+        self.status = IndexStatus::default();
+        self.publish_services();
+        if self.enabled {
+            self.start(bypass, cx);
+        }
+        self.searches.all_changed();
         cx.notify();
     }
 
-    fn start(&mut self, cx: &mut Context<Self>) {
+    fn start(&mut self, bypass: bool, cx: &mut Context<Self>) {
+        let retired = Arc::clone(&self.generation.0);
+        let probe = self.everything && !bypass;
+        #[cfg(windows)]
+        let probe = probe
+            && self
+                .retry_after
+                .is_none_or(|until| cx.background_executor().now() >= until);
+        #[cfg(not(windows))]
+        let _ = probe;
         let fs = Arc::clone(&self.fs);
         let shell = Arc::clone(&self.shell);
         let roots = self.roots.clone();
@@ -369,9 +725,17 @@ impl GlobalSearch {
         let added_back = self.added_back.clone();
         let cache = self.cache.clone();
         let searches = Arc::clone(&self.searches);
-        let (changed_tx, changed_rx) = flume::unbounded::<()>();
-        let (service_tx, service_rx) = flume::bounded::<(Arc<IndexSet>, bool, Option<String>)>(1);
+        let (changed_tx, changed_rx) = flume::bounded::<()>(1);
+        let (service_tx, service_rx) =
+            flume::bounded::<(Arc<LocalSearch>, bool, Option<String>)>(1);
+        let retiring = self.retiring.clone();
         crate::explorer::spawn_thread("index-roots", move || {
+            if let Some(retiring) = retiring {
+                let _ = retiring.recv();
+                if retired.load(Ordering::Acquire) {
+                    return;
+                }
+            }
             // The background service only applies to real drives, not the fake ones in tests.
             let installed = matches!(roots, Roots::LocalDrives)
                 && crate::platform::sys::search_service_installed();
@@ -383,6 +747,33 @@ impl GlobalSearch {
                 Roots::LocalDrives => local_drives(shell.as_ref()),
             };
             let roots = without_skipped(roots, &skipped_drives);
+            #[cfg(windows)]
+            let (roots, external) = if probe {
+                ownership(roots, shell.as_ref(), &retired)
+            } else {
+                (roots, None)
+            };
+            if retired.load(Ordering::Acquire) {
+                return;
+            }
+            let cache = cache.filter(|_| !roots.is_empty());
+            let defaults = default_exclusions(real, &added_back);
+            #[cfg(windows)]
+            let external = external.map(|(covered, profiles)| {
+                Arc::new(everything::Source::new(
+                    covered,
+                    Arc::clone(&fs),
+                    profiles,
+                    arke_core::index::BuildRules {
+                        skip_build_dirs,
+                        excluded: excluded.clone(),
+                        defaults: defaults.clone(),
+                        ..Default::default()
+                    },
+                    changed_tx.clone(),
+                ))
+            });
+            let native_roots = roots.clone();
             log::info!("global search index roots: {roots:?}");
             // Only real drives are asked about their disks; the fake ones in tests have none.
             let drives = if real {
@@ -405,14 +796,22 @@ impl GlobalSearch {
                     can_build(real),
                     skip_build_dirs,
                     excluded,
-                    default_exclusions(real, &added_back),
+                    defaults,
                 )
             };
-            // A service per drive, each with a file of its own, searched as one.
-            let service = IndexSet::start(fs, options, move || {
-                let _ = changed_tx.send(());
-            });
-            // Receiver already gone (turned off again): the service drops here and stops.
+            if retired.load(Ordering::Acquire) {
+                return;
+            }
+            let native = Arc::new(IndexSet::start(fs, options, move || {
+                let _ = changed_tx.try_send(());
+            }));
+            let service = LocalSearch {
+                native,
+                native_roots,
+                retired,
+                #[cfg(windows)]
+                external,
+            };
             let _ = service_tx.send((Arc::new(service), installed, outdated));
         });
         self.worker = Some(cx.spawn(async move |this, cx| {
@@ -420,8 +819,23 @@ impl GlobalSearch {
                 return;
             };
             let stored = this.update(cx, |this, cx| {
-                this.joined(service.status());
+                if !service.current() {
+                    return;
+                }
+                this.retiring = None;
+                this.joined(service.native.status());
                 this.service = Some(service);
+                #[cfg(windows)]
+                {
+                    this.returned.retain(|r| {
+                        this.service
+                            .as_ref()
+                            .is_some_and(|s| !s.everything_roots().contains(r))
+                    });
+                    this.watch_everything(cx);
+                }
+                this.searches.all_changed();
+                cx.notify();
                 // Only Windows and Linux have the service to offer; elsewhere nothing asks about
                 // it, so the search panel shows no button to install it.
                 this.service_installed =
@@ -486,7 +900,9 @@ impl GlobalSearch {
     /// them ([`indexed_tree`]). Called whenever one of them is started or dropped.
     fn publish_services(&self) {
         *NET_SERVICES.write() = self.net.iter().filter_map(|n| n.service.clone()).collect();
-        *LOCAL_SERVICE.write() = self.service.as_ref().map_or_default(Arc::downgrade);
+        *LOCAL_SERVICE.write() = self
+            .enabled
+            .then(|| self.service.as_ref().map_or_default(Arc::downgrade));
     }
 
     /// Start indexing a network location. If not opened yet this session (NAS may be asleep), read
@@ -653,6 +1069,10 @@ impl GlobalSearch {
     }
 
     fn refresh_status(&mut self, cx: &mut Context<Self>) {
+        if self.service.as_ref().is_some_and(|s| s.failed()) {
+            self.restart(true, cx);
+            return;
+        }
         self.publish_services();
         for net in &mut self.net {
             let status = net.service.as_ref().map_or_default(|s| s.status());
@@ -661,7 +1081,13 @@ impl GlobalSearch {
                 cx.notify();
             }
         }
-        let status = self.service.as_ref().map_or_default(|s| s.status());
+        let status = self.service.as_ref().map_or_default(|s| s.native.status());
+        #[cfg(windows)]
+        if !self.returned.is_empty()
+            && let Some(local) = &self.service
+        {
+            local.native.refresh_returned(&mut self.returned);
+        }
         if status != self.status {
             self.status = status;
             cx.notify();
@@ -671,6 +1097,45 @@ impl GlobalSearch {
     /// The local drives' index service, for folder sizes (it answers only for volumes it follows
     /// live through the change journal).
     pub(crate) fn local_service(cx: &App) -> Option<Arc<IndexSet>> {
+        Self::local_search(cx).map(|s| Arc::clone(&s.native))
+    }
+
+    pub(crate) fn everything_roots(&self) -> &[PathBuf] {
+        self.service.as_ref().map_or(&[], |s| s.everything_roots())
+    }
+
+    pub(crate) fn everything_only(&self) -> bool {
+        !self.everything_roots().is_empty()
+            && self
+                .service
+                .as_ref()
+                .is_some_and(|s| s.native_roots.is_empty())
+    }
+
+    pub(crate) fn index_summary(&self, native: String) -> String {
+        use rust_i18n::t;
+        if self.everything_roots().is_empty() {
+            return native;
+        }
+        let drives = self
+            .everything_roots()
+            .iter()
+            .map(|root| root.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let external = t!("settings.everything_active", drives = drives);
+        if self.everything_only() {
+            return external.into_owned();
+        }
+        format!(
+            "{}{}{}",
+            t!("settings.arke_index", status = native),
+            t!("ops.separator"),
+            external
+        )
+    }
+
+    pub(crate) fn local_search(cx: &App) -> Option<Arc<LocalSearch>> {
         Self::global(cx).and_then(|g| g.read(cx).service.clone())
     }
 
@@ -685,7 +1150,7 @@ impl GlobalSearch {
         similar: bool,
         best: BestBy,
         cx: &App,
-    ) -> Option<Task<Found>> {
+    ) -> Option<Task<Option<Found>>> {
         let service = self.service.clone()?;
         let net: Vec<Arc<IndexService>> =
             self.net.iter().filter_map(|n| n.service.clone()).collect();
@@ -705,7 +1170,7 @@ impl GlobalSearch {
                 },
                 &query,
                 limit,
-                similar,
+                Some(similar),
                 best,
                 flag.as_ref(),
             ) {
@@ -714,7 +1179,7 @@ impl GlobalSearch {
         });
         Some(cx.background_executor().spawn(async move {
             let _cancel_on_drop = CancelOnDrop(cancel);
-            rx.recv_async().await.unwrap_or_default()
+            rx.recv_async().await.ok().filter(Found::current)
         }))
     }
 
@@ -770,11 +1235,7 @@ impl GlobalSearch {
                 this.service_busy = false;
                 if ok && this.enabled {
                     // Restart: query the service and choose journal or watcher.
-                    this.service = None;
-                    this.worker = None;
-                    this.status = IndexStatus::default();
-                    this.publish_services();
-                    this.start(cx);
+                    this.restart(false, cx);
                 }
                 cx.notify();
             });
@@ -785,7 +1246,7 @@ impl GlobalSearch {
     /// Rewalk everything ("Rebuild").
     pub(crate) fn rebuild(&self) {
         if let Some(service) = &self.service {
-            service.rebuild();
+            service.native.rebuild();
         }
     }
 
@@ -793,7 +1254,7 @@ impl GlobalSearch {
     /// now. Looks in the background.
     pub(crate) fn drives_changed(&self) {
         if let Some(service) = &self.service {
-            service.drives_changed();
+            service.native.drives_changed();
         }
     }
 }
@@ -860,12 +1321,20 @@ pub(crate) struct Found {
     pub(crate) exact: Vec<IndexHit>,
     /// `None` when similar names weren't looked for.
     pub(crate) similar: Option<Vec<IndexHit>>,
+    pub(crate) incomplete: bool,
+    retired: Arc<AtomicBool>,
+}
+
+impl Found {
+    pub(crate) fn current(&self) -> bool {
+        !self.retired.load(Ordering::Acquire)
+    }
 }
 
 /// What a query looks through: the local drives' index, the network locations', and what the
 /// user visits (for ranking).
 struct Indexes<'a> {
-    local: &'a IndexSet,
+    local: &'a LocalSearch,
     net: &'a [Arc<IndexService>],
     history: Option<Arc<arke_core::frecency::FrecencySnapshot>>,
 }
@@ -877,7 +1346,7 @@ fn query_indexes(
     indexes: &Indexes<'_>,
     query: &str,
     limit: usize,
-    similar: bool,
+    similar: Option<bool>,
     best: BestBy,
     cancel: &AtomicBool,
 ) -> Option<Found> {
@@ -890,9 +1359,10 @@ fn query_indexes(
     let clock = crate::platform::sys::clock();
     // Top hits from each index, merged and ordered by match quality, then by what the user opens
     // and where it is (`arke_core::rank`); picked by date or size, only by that.
-    let pass = |names: NameMatch| -> Option<Vec<IndexHit>> {
+    let pass = |names: NameMatch| -> Option<(Vec<IndexHit>, bool)> {
         let wanted = Wanted { names, best };
-        let mut hits = service.search_until(query, clock, wanted, limit, false, cancel)?;
+        let (mut hits, incomplete) =
+            service.search_until(query, clock, wanted, limit, false, &signals, cancel)?;
         for service in *net {
             hits.extend(service.search_until(query, clock, wanted, limit, false, cancel)?);
         }
@@ -905,26 +1375,36 @@ fn query_indexes(
             .as_ref()
             .filter(|_| best == BestBy::Match)
             .map_or_else(Vec::new, |history| {
-                service.frecent_hits(query, clock, names, false, history, FRECENT_MAX)
+                service
+                    .native
+                    .frecent_hits(query, clock, names, false, history, FRECENT_MAX)
             });
         let parsed = iq::Query {
             names,
             best,
             ..iq::Query::parse(query, clock)
         };
-        Some(arke_core::rank::merge(
-            hits, extra, &parsed, &signals, limit,
+        Some((
+            arke_core::rank::merge(hits, extra, &parsed, &signals, limit),
+            incomplete,
         ))
     };
-    let exact = pass(NameMatch::Exact)?;
-    let wanted =
-        (similar || exact.is_empty()) && iq::has_similar(&iq::Query::parse(query, clock).text);
+    let (exact, mut incomplete) = pass(NameMatch::Exact)?;
+    let wanted = similar.is_some_and(|explicit| explicit || (exact.is_empty() && !incomplete))
+        && iq::has_similar(&iq::Query::parse(query, clock).text);
     let similar = if wanted {
-        Some(pass(NameMatch::Similar)?)
+        let (hits, partial) = pass(NameMatch::Similar)?;
+        incomplete |= partial;
+        Some(hits)
     } else {
         None
     };
-    Some(Found { exact, similar })
+    Some(Found {
+        exact,
+        similar,
+        incomplete,
+        retired: Arc::clone(&service.retired),
+    })
 }
 
 /// Why [`search_published`] has nothing to search.
@@ -961,8 +1441,41 @@ pub(crate) fn search_published(
     limit: usize,
     cancel: &AtomicBool,
 ) -> Result<(Vec<IndexHit>, Option<usize>), NotSearchable> {
-    let local = LOCAL_SERVICE.read().upgrade().ok_or(NotSearchable::Off)?;
-    if local.status().count.is_none() {
+    let local = LOCAL_SERVICE
+        .read()
+        .as_ref()
+        .ok_or(NotSearchable::Off)?
+        .upgrade()
+        .ok_or(NotSearchable::Building)?;
+    let net = NET_SERVICES.read().clone();
+    published(
+        &Indexes {
+            local: &local,
+            net: &net,
+            history: crate::search_history::published_for_search(),
+        },
+        query,
+        limit,
+        cancel,
+    )
+}
+
+fn published(
+    indexes: &Indexes<'_>,
+    query: &str,
+    limit: usize,
+    cancel: &AtomicBool,
+) -> Result<(Vec<IndexHit>, Option<usize>), NotSearchable> {
+    let local = indexes.local;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(NotSearchable::Cancelled);
+    }
+    let ready = if local.everything_roots().is_empty() {
+        local.native.status().count.is_some()
+    } else {
+        local.native.all_ready()
+    };
+    if !local.current() || local.failed() || !ready {
         return Err(NotSearchable::Building);
     }
     // The index has names only: `content:` is left out, as in the search box.
@@ -971,32 +1484,37 @@ pub(crate) fn search_published(
     if query.is_empty() {
         return Ok((Vec::new(), Some(0)));
     }
-    let net = NET_SERVICES.read().clone();
-    let indexes = Indexes {
-        local: &local,
-        net: &net,
-        history: crate::search_history::published_for_search(),
-    };
-    // One more than asked for tells whether there are more; only then are they counted.
-    let mut hits = query_indexes(&indexes, query, limit + 1, false, BestBy::Match, cancel)
-        .map(|found| found.exact)
-        .ok_or(NotSearchable::Cancelled)?;
-    if hits.len() <= limit {
+    let found = query_indexes(indexes, query, limit + 1, None, BestBy::Match, cancel);
+    if cancel.load(Ordering::Relaxed) {
+        return Err(NotSearchable::Cancelled);
+    }
+    if !local.current() || local.failed() {
+        return Err(NotSearchable::Building);
+    }
+    let found = found.ok_or(NotSearchable::Cancelled)?;
+    let mut hits = found.exact;
+    if !found.incomplete && hits.len() <= limit {
         let total = hits.len();
         return Ok((hits, Some(total)));
     }
     hits.truncate(limit);
+    if !local.everything_roots().is_empty() {
+        return Ok((hits, None));
+    }
+    let net = indexes.net;
     let clock = crate::platform::sys::clock();
     let total = net
         .iter()
         .map(|service| service.count_until(query, clock, NameMatch::Exact, false, cancel))
-        .chain([local.count_until(query, clock, NameMatch::Exact, false, cancel)])
+        .chain([local
+            .native
+            .count_until(query, clock, NameMatch::Exact, false, cancel)])
         .sum::<Option<usize>>();
     Ok((hits, total))
 }
 
 /// Sets the flag when dropped (a search task dropped before its result arrived).
-struct CancelOnDrop(Arc<AtomicBool>);
+pub(crate) struct CancelOnDrop(pub(crate) Arc<AtomicBool>);
 
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
@@ -1420,6 +1938,271 @@ pub(crate) fn toggle_network(path: PathBuf, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn external_only_queries_use_arke_ranking_and_never_count_unfiltered_rows() {
+        let fs = arke_core::fake::FakeFs::new();
+        let options = local_index_options(
+            vec![],
+            vec![],
+            None,
+            None,
+            can_build(false),
+            false,
+            vec![],
+            Default::default(),
+        );
+        let native = Arc::new(IndexSet::start(fs.clone(), options, || {}));
+        let (tx, rx) = flume::bounded(1);
+        let mut source = everything::Source::new(
+            vec![r"C:\".into(), r"D:\".into()],
+            fs,
+            arke_core::dirsize::Profiles {
+                dir: r"C:\Users".into(),
+                mine: None,
+            },
+            Default::default(),
+            tx,
+        );
+        source.query = |pattern, _, _, visit| {
+            if pattern.contains("fail") {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            if pattern.contains("nothing") {
+                return Ok(true);
+            }
+            for path in [r"C:\report.txt", r"D:\report.txt", r"D:\reXport.txt"] {
+                if !visit(crate::platform::everything::Item {
+                    path: path.into(),
+                    is_dir: false,
+                    size: Some(1),
+                    modified: Some(std::time::UNIX_EPOCH),
+                    attributes: Some(0),
+                }) {
+                    return Ok(false);
+                }
+            }
+            Ok(!pattern.contains("partial"))
+        };
+        let local = LocalSearch {
+            native,
+            native_roots: vec![],
+            retired: Arc::default(),
+            external: Some(Arc::new(source)),
+        };
+        let mut history = arke_core::frecency::Frecency::default();
+        for _ in 0..10 {
+            history.record(std::path::Path::new(r"D:\report.txt"), false, 100);
+        }
+        let indexes = Indexes {
+            local: &local,
+            net: &[],
+            history: Some(Arc::new(history.snapshot(100))),
+        };
+        let cancel = AtomicBool::new(false);
+        assert!(local.native.status().count.is_none());
+        let (hits, total) = published(&indexes, "report", 1, &cancel).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, PathBuf::from(r"D:\report.txt"));
+        assert_eq!(total, None);
+        assert!(crate::api::Found::indexed(hits, total).more);
+        assert_eq!(
+            published(&indexes, "report", 10, &cancel).unwrap().1,
+            Some(2)
+        );
+        assert_eq!(
+            published(&indexes, "nothing", 1, &cancel).unwrap().1,
+            Some(0)
+        );
+        assert_eq!(published(&indexes, "partial", 10, &cancel).unwrap().1, None);
+        let roots = vec![PathBuf::from(r"E:\")];
+        let mut options = local_index_options(
+            roots.clone(),
+            Vec::new(),
+            None,
+            None,
+            Arc::new(|| false),
+            false,
+            Vec::new(),
+            Default::default(),
+        );
+        options.passive = true;
+        let mixed = LocalSearch {
+            native: Arc::new(IndexSet::start(
+                arke_core::fake::FakeFs::new(),
+                options,
+                || {},
+            )),
+            native_roots: roots,
+            retired: Arc::default(),
+            external: local.external.clone(),
+        };
+        assert!(matches!(
+            published(
+                &Indexes {
+                    local: &mixed,
+                    net: &[],
+                    history: None
+                },
+                "report",
+                10,
+                &cancel
+            ),
+            Err(NotSearchable::Building)
+        ));
+        let found =
+            query_indexes(&indexes, "report", 10, Some(true), BestBy::Match, &cancel).unwrap();
+        assert_eq!(found.exact.len(), 2);
+        assert_eq!(
+            found.similar.unwrap()[0].path,
+            PathBuf::from(r"D:\reXport.txt")
+        );
+        let pending =
+            query_indexes(&indexes, "partial", 10, Some(false), BestBy::Match, &cancel).unwrap();
+        assert!(pending.incomplete && pending.similar.is_none());
+        assert!(matches!(
+            published(&indexes, "fail", 1, &AtomicBool::new(true)),
+            Err(NotSearchable::Cancelled)
+        ));
+        assert!(rx.is_empty());
+        assert!(matches!(
+            published(&indexes, "fail", 1, &cancel),
+            Err(NotSearchable::Building)
+        ));
+        assert_eq!(rx.len(), 1);
+        local.retired.store(true, Ordering::Release);
+        assert!(!pending.current());
+    }
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a loaded default Everything instance indexing this NTFS test folder"]
+    fn live_everything_matches_and_excludes_a_renamed_file() {
+        let temp = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let path = temp.path().join("ArkeProbe7G-report.txt");
+        std::fs::write(&path, b"probe").unwrap();
+        let cancel = AtomicBool::new(false);
+        let root = path.ancestors().last().unwrap().to_path_buf();
+        let letter = drive_of(&root).unwrap() as u8;
+        assert_eq!(
+            crate::platform::everything::indexed_drives(&[(letter, true)], &cancel).unwrap(),
+            [letter]
+        );
+        let source = Arc::new(everything::Source::new(
+            vec![root],
+            Arc::new(arke_core::RealFs),
+            crate::platform::sys::search_service_profiles().unwrap(),
+            Default::default(),
+            flume::bounded(1).0,
+        ));
+        let native = IndexSet::start(
+            Arc::new(arke_core::RealFs),
+            local_index_options(
+                vec![],
+                vec![],
+                None,
+                None,
+                can_build(false),
+                false,
+                vec![],
+                Default::default(),
+            ),
+            || {},
+        );
+        let local = LocalSearch {
+            native: Arc::new(native),
+            native_roots: vec![],
+            retired: Arc::default(),
+            external: Some(Arc::clone(&source)),
+        };
+        let indexes = Indexes {
+            local: &local,
+            net: &[],
+            history: None,
+        };
+        let wait = |expected: Option<&std::path::Path>| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+            loop {
+                let (hits, total) =
+                    published(&indexes, "ArkeProbe7G ext:txt", 10, &cancel).unwrap();
+                assert_eq!(total, Some(hits.len()));
+                let mut here = hits.iter().filter(|h| h.path.parent() == Some(temp.path()));
+                if here.next().map(|h| h.path.as_path()) == expected && here.next().is_none() {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "expected indexed file after notification"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+        };
+        wait(Some(&path));
+        *source.rules.write() = Arc::new(arke_core::index::BuildRules {
+            excluded: vec![temp.path().to_path_buf()],
+            ..Default::default()
+        });
+        wait(None);
+        *source.rules.write() = Arc::default();
+        let renamed = temp.path().join("ArkeProbe7G-renamed.txt");
+        std::fs::rename(path, &renamed).unwrap();
+        wait(Some(&renamed));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_verified_fixed_volumes_leave_the_native_set() {
+        let roots = without_skipped(
+            [r"C:\", r"D:\", r"E:\", r"F:\", r"G:\", r"H:\"]
+                .map(PathBuf::from)
+                .to_vec(),
+            &[r"H:\".into()],
+        );
+        let (native, external) = partition(
+            roots,
+            |root| {
+                Some(
+                    match drive_of(root)? {
+                        'C' | 'F' => "ntfs",
+                        'D' => "ReFS",
+                        'E' => "exFAT",
+                        _ => return None,
+                    }
+                    .to_owned(),
+                )
+            },
+            |letters| {
+                assert_eq!(letters, [(b'C', true), (b'D', false), (b'F', true)]);
+                Ok(vec![b'C', b'D'])
+            },
+        );
+        assert_eq!(external, [PathBuf::from(r"C:\"), PathBuf::from(r"D:\")]);
+        let options = local_index_options(
+            native,
+            vec![],
+            None,
+            None,
+            can_build(false),
+            false,
+            vec![],
+            Default::default(),
+        );
+        let set = IndexSet::start(arke_core::fake::FakeFs::new(), options, || {});
+        assert_eq!(
+            set.root_status()
+                .into_iter()
+                .map(|r| r.root)
+                .collect::<Vec<_>>(),
+            [r"E:\", r"F:\", r"G:\"].map(PathBuf::from)
+        );
+        let (native, external) = partition(
+            external,
+            |_| Some("NTFS".into()),
+            |_| Err(std::io::ErrorKind::TimedOut.into()),
+        );
+        assert!(external.is_empty());
+        assert_eq!(native.len(), 2);
+    }
 
     /// The service is outdated when its program reports another version, or none at all.
     #[test]

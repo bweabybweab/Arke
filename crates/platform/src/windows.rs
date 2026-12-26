@@ -22,6 +22,7 @@ pub mod e_hook;
 pub mod eject;
 pub mod elevation;
 pub(crate) mod env_sync;
+pub mod everything;
 pub mod external_pipe;
 pub mod fast_copy;
 pub(crate) mod fast_move;

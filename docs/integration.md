@@ -251,8 +251,9 @@ There is no `ok` field (as in `state` and `commands`). `path` is a full path, `s
 and `null` for a folder, or when the index doesn't know it. No match is an empty `hits` list.
 
 `more` is `true` when more items match than `hits` has. `total` is how many match in all, or `null`
-when Arke can't tell: a folder that wasn't searched to its end in time, or a query with a folder's
-name in it (`docs\report`).
+when Arke can't tell: a folder that wasn't searched to its end in time, a query with a folder's
+name in it (`docs\report`), or a search using Everything that reached the result limit or time
+budget. An incomplete search returns `more: true` even if fewer hits than requested were found.
 
 ### Errors
 

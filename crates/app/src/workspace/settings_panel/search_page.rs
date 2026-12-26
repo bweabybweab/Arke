@@ -59,6 +59,29 @@ pub(super) fn search_default(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> An
     )
 }
 
+pub(super) fn everything(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let mut description = t!("settings.search_everything_desc");
+    if p.s.global_search
+        && p.s.search_everything
+        && crate::global_search::GlobalSearch::local_search(cx)
+            .is_some_and(|local| local.everything_roots().is_empty())
+    {
+        description = Cow::Owned(format!(
+            "{} {}",
+            description,
+            t!("settings.everything_fallback")
+        ));
+    }
+    card(
+        Icon::Search,
+        t!("settings.search_everything"),
+        Some(description),
+        switch("search-everything", p.s.search_everything, |st| {
+            st.search_everything = !st.search_everything
+        }),
+    )
+}
+
 pub(super) fn skip_build(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     card(
         Icon::Subfolders,
@@ -88,8 +111,9 @@ pub(super) fn index_status(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Any
             div().into_any_element(),
         );
     }
-    let status =
-        crate::global_search::GlobalSearch::global(cx).map_or_default(|g| g.read(cx).status);
+    let global = crate::global_search::GlobalSearch::global(cx);
+    let global = global.as_ref().map(|g| g.read(cx));
+    let status = global.map_or_default(|g| g.status);
     let service = crate::global_search::GlobalSearch::local_service(cx);
     let roots = service
         .as_ref()
@@ -103,9 +127,22 @@ pub(super) fn index_status(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Any
     let mut rows = vec![card(
         Icon::Search,
         title,
-        Some(Cow::Owned(summary(status, last, now))),
+        Some(Cow::Owned(global.map_or_else(
+            || summary(status, last, now),
+            |g| g.index_summary(summary(status, last, now)),
+        ))),
         div().into_any_element(),
     )];
+    if let Some(global) = global {
+        for root in global.everything_roots() {
+            rows.push(row(
+                Icon::Drive,
+                SharedString::from(root.display().to_string()),
+                Some(row_desc(t!("settings.everything_drive"))),
+                div().into_any_element(),
+            ));
+        }
+    }
     for root in &roots {
         rows.push(row(
             Icon::Drive,

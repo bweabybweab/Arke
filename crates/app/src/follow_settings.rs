@@ -81,6 +81,8 @@ pub(crate) fn drives_changed(cx: &mut App) {
     workspace::reload_places_everywhere(cx);
     if let Some(global) = GlobalSearch::global(cx) {
         global.read(cx).drives_changed();
+        #[cfg(windows)]
+        global.update(cx, GlobalSearch::recheck_everything);
     }
 }
 

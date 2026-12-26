@@ -1115,6 +1115,8 @@ pub(crate) struct Settings {
     pub(crate) global_search: bool,
     /// Global search skips build and package cache folders (`node_modules`, Rust `target`, ...).
     pub(crate) search_skip_build_dirs: bool,
+    /// Use the local Everything database for covered fixed volumes on Windows.
+    pub(crate) search_everything: bool,
     /// Remember opened files and visited folders to rank "This PC" results
     /// (`search_history.rs`). Local only.
     pub(crate) search_history: bool,
@@ -1541,6 +1543,7 @@ impl Default for Settings {
             search_excluded: Vec::new(),
             search_defaults_added_back: Vec::new(),
             search_skip_build_dirs: false,
+            search_everything: false,
             search_history: true,
             remember_folders: true,
             remember_commands: true,
@@ -4079,6 +4082,20 @@ mod tests {
             read(&bytes).sidebar_follow,
             "written, so stored from then on"
         );
+    }
+
+    #[test]
+    fn everything_settings_round_trip() {
+        assert!(!decode_noting(b"{}").unwrap().0.search_everything);
+        let (invalid, unread) = decode_noting(br#"{"search_everything":"on"}"#).unwrap();
+        assert!(!invalid.search_everything);
+        assert!(unread.iter().any(|k| k == "search_everything"));
+        let enabled = Settings {
+            search_everything: true,
+            ..Default::default()
+        };
+        let bytes = serde_json::to_vec(&to_file(&enabled).unwrap()).unwrap();
+        assert!(decode_noting(&bytes).unwrap().0.search_everything);
     }
 
     #[test]

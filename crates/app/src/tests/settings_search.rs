@@ -201,6 +201,7 @@ const START_MENU: &str = if cfg!(windows) {
 /// The rows that change only what Windows does: other systems don't show them, so their search
 /// doesn't find them either.
 const WINDOWS_ONLY: &[&str] = &[
+    "settings.search_everything",
     "settings.fast_copy",
     "settings.fast_recycle",
     "settings.win_e",
@@ -310,6 +311,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                 "settings.global_search",
                 "settings.search_default",
                 "settings.skip_build_dirs",
+                "settings.search_everything",
                 "settings.service",
                 "settings.search_network_auto",
                 "settings.search_history",
@@ -358,6 +360,17 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                 );
             }
         }
+    }
+}
+
+#[gpui::test]
+fn everything_is_discoverable_only_on_windows(cx: &mut TestAppContext) {
+    let (_ws, cx) = settings_window(cx);
+    let found = search(cx, "voidtools");
+    if cfg!(windows) {
+        assert_eq!(found, [(6, t!("settings.search_everything").into_owned())]);
+    } else {
+        assert!(found.is_empty());
     }
 }
 

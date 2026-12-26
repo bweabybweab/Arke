@@ -12,11 +12,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arke_core::index_service::IndexSet;
+use crate::global_search::{CancelOnDrop, GlobalSearch, LocalSearch};
 use gpui::{
     AnyElement, App, Context, Entity, Focusable as _, Subscription, Task, Window, div, prelude::*,
 };
 use rust_i18n::t;
+use std::sync::atomic::AtomicBool;
 
 use super::SettingsPanel;
 use super::rows::{card, command_field, set};
@@ -86,8 +87,9 @@ pub(super) fn exclude(st: &mut Settings, folder: &Path) {
 fn find(
     typed: &str,
     fs: &dyn arke_core::Fs,
-    index: Option<&IndexSet>,
+    index: Option<&LocalSearch>,
     settings: &Settings,
+    cancel: &AtomicBool,
 ) -> Vec<PathBuf> {
     let path = Path::new(typed);
     let found = if path.is_absolute() {
@@ -97,7 +99,19 @@ fn find(
     } else {
         let query = format!("folder: {typed}");
         let clock = crate::platform::sys::clock();
-        let hits = index.map_or_default(|index| index.search(&query, clock, ASKED, true));
+        let hits = index
+            .and_then(|index| {
+                index.search_until(
+                    &query,
+                    clock,
+                    Default::default(),
+                    ASKED,
+                    true,
+                    &Default::default(),
+                    cancel,
+                )
+            })
+            .map_or_default(|(hits, _)| hits);
         hits.into_iter()
             .filter(|hit| hit.is_dir)
             .map(|hit| hit.path)
@@ -147,20 +161,33 @@ impl SettingsPanel {
         }
         let fs = Arc::clone(&self.fs);
         let shell = Arc::clone(&self.shell);
-        let index = crate::global_search::GlobalSearch::local_service(cx);
+        let index = GlobalSearch::local_search(cx);
+        let snapshot = index.clone();
+        let cancel = CancelOnDrop(Arc::default());
+        let flag = Arc::clone(&cancel.0);
         let settings = SettingsStore::global(cx).read(cx).settings.clone();
         let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("find-to-exclude", move || {
             let typed = shell.expand_env(&typed);
             // Ignored: more was typed, and nobody waits for this answer.
-            let _ = tx.send(find(&typed, fs.as_ref(), index.as_deref(), &settings));
+            let _ = tx.send(find(
+                &typed,
+                fs.as_ref(),
+                index.as_deref(),
+                &settings,
+                &flag,
+            ));
         });
         self.exclude_box.lookup = Some(cx.spawn(async move |this, cx| {
+            let _cancel = cancel;
             let Ok(found) = rx.recv_async().await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                this.exclude_box.found = Some(found);
+                this.exclude_box.found = snapshot
+                    .as_ref()
+                    .is_none_or(|s| s.current() && !s.failed())
+                    .then_some(found);
                 // This task is finished: let go of it without cancelling it from inside.
                 if let Some(done) = this.exclude_box.lookup.take() {
                     done.detach();

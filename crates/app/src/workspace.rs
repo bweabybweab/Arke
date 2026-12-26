@@ -708,6 +708,8 @@ impl Workspace {
             // Global search: probe network locations that were unreachable last time.
             if let Some(global) = crate::global_search::GlobalSearch::global(cx) {
                 global.update(cx, super::global_search::GlobalSearch::recheck_network);
+                #[cfg(windows)]
+                global.update(cx, super::global_search::GlobalSearch::recheck_everything);
             }
             for spot in this.shown().spots() {
                 this.view_at(spot).read(cx).recheck_network();

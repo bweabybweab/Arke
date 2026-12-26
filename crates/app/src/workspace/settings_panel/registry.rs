@@ -1318,6 +1318,15 @@ pub(super) static ROWS: &[Row] = &[
     .words(&["node_modules", "target"])
     .holds(on_off!(search_skip_build_dirs)),
     Row::new(
+        (P::Search, G::Index, 15),
+        "search-everything",
+        "settings.search_everything",
+        search_page::everything,
+    )
+    .when(|_| cfg!(windows))
+    .words(&["voidtools", "ntfs", "refs"])
+    .holds(on_off!(search_everything)),
+    Row::new(
         (P::Search, G::Index, 20),
         "search-service",
         "settings.service",

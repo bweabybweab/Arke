@@ -292,7 +292,7 @@ fn to_results(found: Found, generation: arke_core::service::Gen) -> SearchResult
         scanned: 0,
         errors: 0,
         searching: false,
-        truncated: false,
+        truncated: found.incomplete,
         contents: false,
         read: 0,
         similar,
@@ -819,7 +819,11 @@ impl Explorer {
                 if this.active_scope() != Scope::Computer {
                     return;
                 }
-                let full = |hits: usize| hits >= MAX_COMPUTER_HITS;
+                let Some(found) = found.filter(Found::current) else {
+                    this.ask_again_if_due(cx);
+                    return;
+                };
+                let full = |hits: usize| found.incomplete || hits >= MAX_COMPUTER_HITS;
                 this.pc_query.full = (
                     full(found.exact.len()),
                     full(found.similar.as_ref().map_or(0, Vec::len)),
@@ -987,6 +991,9 @@ impl Explorer {
                 },
             );
         }
+        if self.search.results.as_ref().is_some_and(|r| r.truncated) {
+            parts.push(t!("scope.everything_incomplete").into_owned());
+        }
         if let Some(status) = index_status_text(cx) {
             parts.push(status);
         }
@@ -1038,6 +1045,18 @@ impl Explorer {
                     .into_any_element(),
                 t!("scope.computer_prompt").into_owned(),
                 Some(t!("search.syntax").into_owned()),
+            ));
+        }
+        if self
+            .search
+            .results
+            .as_ref()
+            .is_some_and(|r| r.truncated && r.hits.is_empty())
+        {
+            return Some(self.no_match_state(
+                t!("scope.everything_incomplete").into_owned(),
+                None,
+                cx,
             ));
         }
         if self.shows_building_state(cx) {
@@ -1625,7 +1644,7 @@ impl Explorer {
 fn index_incomplete(cx: &App) -> bool {
     GlobalSearch::global(cx).is_some_and(|g| {
         let g = g.read(cx);
-        g.enabled() && g.status.count.is_none()
+        g.enabled() && !g.everything_only() && g.status.count.is_none()
     })
 }
 
@@ -1656,6 +1675,7 @@ fn index_status_text(cx: &App) -> Option<String> {
         text.push_str(&t!("search.index_partial"));
     }
     // Network locations: total count; unreachable ones are named (results are from last time).
+    let mut text = global.index_summary(text);
     let count: usize = global.net.iter().filter_map(|n| n.status.count).sum();
     // No network results yet (none added or never opened): don't write "0 network items".
     if count > 0 {
@@ -1676,7 +1696,7 @@ fn index_control_state(cx: &App) -> (Option<(bool, bool)>, bool) {
         return (None, false);
     };
     let g = global.read(cx);
-    if !g.enabled() {
+    if !g.enabled() || g.everything_only() {
         return (None, false);
     }
     let status = g.status;

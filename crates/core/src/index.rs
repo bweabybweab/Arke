@@ -54,8 +54,8 @@ pub use delta::{Delta, Look, Recorded, merge_hits};
 pub use gone::{Aligned, LateRules};
 pub use merge::{MergePlan, Merged};
 pub use persist::{IndexHeader, Readahead, tags as extension_tags};
+pub use search::{ExternalMatcher, Search, SearchResult};
 pub(crate) use search::{PathMatcher, split_query};
-pub use search::{Search, SearchResult};
 pub use sizes::IndexedDirSize;
 pub use tree::PrunedFolders;
 

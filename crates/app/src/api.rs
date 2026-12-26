@@ -871,6 +871,12 @@ impl Env for Live {
             return Err(unavailable("the search did not finish in time"));
         };
         let (hits, total) = found.map_err(|why| unavailable(why.message()))?;
+        Ok(Found::indexed(hits, total))
+    }
+}
+
+impl Found {
+    pub(crate) fn indexed(hits: Vec<arke_core::index::IndexHit>, total: Option<usize>) -> Self {
         let hits: Vec<Hit> = hits
             .into_iter()
             .map(|hit| Hit {
@@ -879,11 +885,11 @@ impl Env for Live {
                 is_dir: hit.is_dir,
             })
             .collect();
-        Ok(Found {
+        Self {
             more: total != Some(hits.len()),
             total,
             hits,
-        })
+        }
     }
 }
 

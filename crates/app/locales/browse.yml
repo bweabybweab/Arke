@@ -673,6 +673,24 @@ scope.computer_prompt:
   uk: Введіть ім’я для пошуку на цьому ПК
   sk: Zadajte názov na vyhľadávanie v tomto počítači
   cs: Zadejte název pro hledání v tomto počítači
+scope.everything_incomplete:
+  en: "Everything returned partial results. Narrow your search."
+  zh-TW: "Everything 只傳回部分結果。請縮小搜尋範圍。"
+  zh-CN: "Everything 只返回了部分结果。请缩小搜索范围。"
+  de: "Everything hat nur einen Teil der Ergebnisse geliefert. Grenzen Sie die Suche ein."
+  es: "Everything devolvió resultados parciales. Acota la búsqueda."
+  pt-BR: "O Everything retornou resultados parciais. Refine a pesquisa."
+  ja: "Everything が一部の結果のみを返しました。検索条件を絞り込んでください。"
+  ru: "Everything вернула не все результаты. Уточните запрос."
+  fr: "Everything a renvoyé des résultats partiels. Affinez votre recherche."
+  ko: "Everything이 일부 결과만 반환했습니다. 검색 범위를 좁혀 주세요."
+  th: "Everything ส่งคืนผลลัพธ์เพียงบางส่วน โปรดจำกัดขอบเขตการค้นหา"
+  vi: "Everything chỉ trả về một phần kết quả. Hãy thu hẹp tìm kiếm."
+  it: "Everything ha restituito risultati parziali. Restringi la ricerca."
+  pl: "Everything zwrócił tylko część wyników. Zawęź wyszukiwanie."
+  uk: "Everything повернула неповні результати. Звузьте пошук."
+  sk: "Everything vrátilo iba časť výsledkov. Spresnite vyhľadávanie."
+  cs: "Everything vrátilo jen část výsledků. Zpřesněte vyhledávání."
 scope.results_incomplete:
   en: results may be incomplete while indexing
   zh-TW: 索引建立中，結果可能不完整

@@ -15,6 +15,73 @@ use crate::index_query::{NameMatch, Query};
 use nucleo::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo::{Matcher, Utf32Str};
 
+#[test]
+#[cfg(windows)]
+fn streamed_rows_match_the_index() {
+    let index = sample();
+    let paths = [
+        r"C:\Users\me\Documents\report.docx",
+        r"C:\Users\me\Pictures\report-cover.png",
+        r"C:\Users\me\Documents\季報告.pdf",
+        r"C:\Users\me\secret.txt",
+    ];
+    for text in [
+        "report",
+        r"pict\report",
+        "ext:pdf",
+        "rprt",
+        "'report",
+        "jibaogao",
+        "secret",
+        "",
+    ] {
+        for show in [true, false] {
+            let query = q(text);
+            let mut matcher = ExternalMatcher::new(&query, show);
+            let mut expected = find(&index, text, 50, show);
+            let mut got: Vec<_> = paths
+                .iter()
+                .filter_map(|p| {
+                    let mut seen = Seen::of(&file("doc"));
+                    seen.hidden = p.ends_with("secret.txt");
+                    matcher.as_mut()?.hit(p.into(), false, |_| Some(seen))
+                })
+                .collect();
+            expected.sort_by_key(|h| h.path.clone());
+            got.sort_by_key(|h| h.path.clone());
+            assert_eq!(
+                got.iter()
+                    .map(|h| (&h.path, &h.highlights))
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .map(|h| (&h.path, &h.highlights))
+                    .collect::<Vec<_>>(),
+                "{text}"
+            );
+        }
+    }
+    for best in [
+        crate::index_query::BestBy::Newest,
+        crate::index_query::BestBy::Largest,
+    ] {
+        let query = Query {
+            best,
+            ..q("ext:docx")
+        };
+        let mut seen = Seen::of(&file("doc"));
+        seen.cloud = true;
+        seen.size = 70000;
+        seen.modified = 123;
+        let hit = ExternalMatcher::new(&query, false)
+            .unwrap()
+            .hit(paths[0].into(), false, |_| Some(seen))
+            .unwrap();
+        assert_ne!(hit.attributes() & ATTR_RECALL_ON_DATA_ACCESS, 0);
+        assert_eq!(hit.score(), best.place(123, 70000).unwrap());
+    }
+}
+
 /// Case is ignored, as in File Explorer, capitals typed or not (小眾軟體 #168): "Heronite"
 /// finds `heronite#2.0.0.zip`, in every way names are matched.
 #[test]

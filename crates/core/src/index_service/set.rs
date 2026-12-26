@@ -146,6 +146,63 @@ impl IndexSet {
         }
     }
 
+    /// Whether every drive has a searchable index, including those still starting.
+    pub fn all_ready(&self) -> bool {
+        let parts = self.inner.parts.read();
+        parts.iter().all(|p| p.status().count.is_some())
+            && parts.iter().map(|p| p.roots().len()).sum::<usize>() == self.inner.opts.roots.len()
+    }
+
+    /// Keep a returned root pending until its own journal catches up or a walk finishes.
+    pub fn refresh_returned(&self, pending: &mut Vec<PathBuf>) {
+        let parts = self.inner.parts.read();
+        pending.retain(|root| {
+            let Some((part, i)) = parts.iter().find_map(|part| {
+                part.roots()
+                    .iter()
+                    .position(|r| crate::path::same(r, root))
+                    .map(|i| (part, i))
+            }) else {
+                return true;
+            };
+            let status = part.status();
+            if status.count.is_none() || status.scanning.is_some() || status.waiting {
+                return true;
+            }
+            let shared = &part.shared;
+            if shared.root_failure(i).is_some() {
+                return true;
+            }
+            if shared.journaled.lock().get(i) == Some(&true) {
+                return shared.caught_up.lock().get(i) != Some(&true);
+            }
+            if shared.fresh_epoch.load(Ordering::Acquire) != 0 {
+                return false;
+            }
+            if part.rebuilds() == 0 {
+                part.rebuild();
+            }
+            true
+        });
+    }
+
+    fn take_parts(&self) -> Vec<Arc<IndexService>> {
+        self.inner.stopped.store(true, Ordering::Relaxed);
+        std::mem::take(&mut *self.inner.parts.write())
+    }
+
+    /// Stop even if a view still holds the set. Finish checkpoints before reopening the files.
+    /// Background threads only.
+    pub fn retire(&self) {
+        let parts = self.take_parts();
+        for part in &parts {
+            part.stop();
+        }
+        for part in parts {
+            part.save_changes();
+        }
+    }
+
     /// Rewalks every drive, one after the other.
     pub fn rebuild(&self) {
         for part in self.parts() {
@@ -397,10 +454,7 @@ impl IndexSet {
 
 impl Drop for IndexSet {
     fn drop(&mut self) {
-        self.inner.stopped.store(true, Ordering::Relaxed);
-        // Each service stops as it is dropped (walks end, watches go).
-        let parts = std::mem::take(&mut *self.inner.parts.write());
-        drop(parts);
+        drop(self.take_parts());
     }
 }
 
@@ -573,6 +627,9 @@ impl SetInner {
             );
         }
         let mut parts = self.parts.write();
+        if self.stopped.load(Ordering::Relaxed) {
+            return;
+        }
         parts.push(service);
         let roots = &self.opts.roots;
         parts.sort_by_key(|part| {

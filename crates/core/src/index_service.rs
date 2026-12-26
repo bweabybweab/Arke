@@ -1129,11 +1129,17 @@ impl CheckpointPolicy {
     }
 }
 
-impl Drop for IndexService {
-    fn drop(&mut self) {
+impl IndexService {
+    fn stop(&self) {
         self.shared.stopped.store(true, Ordering::Relaxed);
         self.shared.watchers.lock().clear();
         self.shared.followers.lock().clear();
+    }
+}
+
+impl Drop for IndexService {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 

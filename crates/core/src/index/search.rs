@@ -22,6 +22,82 @@ use crate::index_query::{BestBy, NameMatch, Query, exact_text, fuzzy_text};
 /// Items taken per chunk when querying.
 const CHUNK: usize = 16 * 1024;
 
+/// Compiled Arke query for entries supplied by another index.
+pub struct ExternalMatcher<'a> {
+    query: &'a Query,
+    show_hidden: bool,
+    names: Option<PathMatcher>,
+    parent: Option<(Pattern, Matcher, Vec<char>)>,
+}
+
+impl<'a> ExternalMatcher<'a> {
+    /// Compile once per pass. A folder prefix alone has nothing to match.
+    pub fn new(query: &'a Query, show_hidden: bool) -> Option<Self> {
+        let (dir, name) = split_query(query.text.trim());
+        if name.is_empty() && (!query.has_filters() || query.names == NameMatch::Similar) {
+            return None;
+        }
+        let names = PathMatcher::new(query);
+        let parent = dir.filter(|_| name.is_empty()).map(|d| {
+            (
+                dir_pattern(d, query.names),
+                Matcher::new(nucleo::Config::DEFAULT.match_paths()),
+                Vec::new(),
+            )
+        });
+        Some(Self {
+            query,
+            show_hidden,
+            names,
+            parent,
+        })
+    }
+
+    /// Match the path and kind before asking for potentially uncached metadata.
+    pub fn hit(
+        &mut self,
+        path: PathBuf,
+        is_dir: bool,
+        metadata: impl FnOnce(&Path) -> Option<super::Seen>,
+    ) -> Option<IndexHit> {
+        let q = self.query;
+        if !q.accepts_name(&path.file_name()?.to_string_lossy(), is_dir) {
+            return None;
+        }
+        let matched = if let Some(names) = &mut self.names {
+            Some(names.matches(&path)?)
+        } else {
+            if let Some((pattern, matcher, buf)) = &mut self.parent {
+                pattern.score(
+                    Utf32Str::new(&path.parent()?.to_string_lossy(), buf),
+                    matcher,
+                )?;
+            }
+            None
+        };
+        let seen = metadata(&path)?;
+        let modified = u32::try_from(seen.modified).unwrap_or(u32::MAX);
+        let size = if is_dir { 0 } else { seen.size };
+        if seen.is_dir != is_dir
+            || (!self.show_hidden && seen.hidden)
+            || !q.accepts_metadata(size, i64::from(modified))
+        {
+            return None;
+        }
+        let (score, highlights) = matched.unwrap_or_else(|| (modified, Vec::new()));
+        Some(IndexHit {
+            path,
+            is_dir,
+            size,
+            modified: to_system_time(modified),
+            highlights,
+            score: q.best.place(modified, size).unwrap_or(score),
+            cloud: seen.cloud,
+            attrs: seen.attrs,
+        })
+    }
+}
+
 /// Terms of at most this many chars are matched as substrings ([`fuzzy_text`]), the cheapest
 /// match there is: for a query of only such terms the first pass may not pay
 /// ([`Index::first_pass_pays`]).

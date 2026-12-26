@@ -11,6 +11,112 @@ use crate::index::IndexHit;
 use crate::index_query::NameMatch;
 use crate::index_service::set::{drive_file, newest_header};
 
+#[test]
+#[cfg(windows)]
+fn retiring_an_index_keeps_watched_changes_but_releases_watchers() {
+    let (_, cache, _tmp) = temp_cache("set-retired");
+    let fs = two_drives();
+    let set = Arc::new(IndexSet::start(
+        fs.clone(),
+        set_opts(&cache, &[r"C:\", r"D:\"]),
+        || {},
+    ));
+    wait_both(&set);
+    let properties = Arc::clone(&set);
+    let root = Path::new(r"D:\");
+    fs.add_file(Path::new(r"D:\data"), "late.txt", 1);
+    fs.emit_changed(root, &[r"data\late.txt"]);
+    wait("recorded", || found_in(&set, "late.txt").len() == 1);
+    set.retire();
+    drop(set);
+    assert_eq!(fs.watcher_count(root), 0);
+    assert!(properties.status().count.is_none());
+    let next = IndexSet::start(fs, set_opts(&cache, &[r"D:\"]), || {});
+    wait("reloaded", || {
+        next.status().count.is_some() && next.status().scanning.is_none()
+    });
+    assert_eq!(next.rebuilds(), 0);
+    assert_eq!(found_in(&next, "late.txt"), [r"D:\data\late.txt"]);
+}
+
+#[test]
+#[cfg(windows)]
+fn one_live_drive_does_not_hide_a_stale_neighbor_in_a_shared_cache() {
+    struct OneJournal(Arc<FakeJournal>);
+    impl Journal for OneJournal {
+        fn cursor(&self, root: &Path) -> Option<crate::journal::Cursor> {
+            if root == Path::new(r"C:\") {
+                self.0.cursor(root)
+            } else {
+                None
+            }
+        }
+        fn follow(
+            &self,
+            root: &Path,
+            from: crate::journal::Cursor,
+            cb: crate::journal::JournalCallback,
+        ) -> std::io::Result<Box<dyn Send>> {
+            self.0.follow(root, from, cb)
+        }
+    }
+    let (_, cache, _tmp) = temp_cache("mixed-handback");
+    let fs = two_drives();
+    let journal = Arc::new(OneJournal(FakeJournal::new(7)));
+    let options = || IndexOptions {
+        journal: Some(journal.clone()),
+        ..set_opts(&cache, &[r"C:\", r"D:\"])
+    };
+    {
+        let svc = IndexService::start(fs.clone(), options(), || {});
+        wait("saved together", || ready(&svc) && svc.status().live);
+    }
+    fs.add_file(Path::new(r"D:\data"), "changed.txt", 1);
+    let set = IndexSet::start(fs, options(), || {});
+    wait("C: caught up", || {
+        set.status().live && set.status().scanning.is_none()
+    });
+    let mut pending = vec![PathBuf::from(r"C:\"), PathBuf::from(r"D:\")];
+    set.refresh_returned(&mut pending);
+    assert_eq!(pending, [PathBuf::from(r"D:\")]);
+    wait("D: refreshed", || {
+        set.status().scanning.is_none() && found_in(&set, "changed.txt") == [r"D:\data\changed.txt"]
+    });
+    set.refresh_returned(&mut pending);
+    assert!(pending.is_empty());
+}
+
+#[test]
+#[cfg(windows)]
+fn handback_refreshes_only_the_returned_cached_drive() {
+    let (_, cache, _tmp) = temp_cache("set-returned");
+    let fs = two_drives();
+    let start = || IndexSet::start(fs.clone(), set_opts(&cache, &[r"C:\", r"D:\"]), || {});
+    {
+        let set = start();
+        wait_both(&set);
+    }
+    fs.add_file(Path::new(r"C:\Users\me"), "new-back.txt", 1);
+    let set = start();
+    wait_both(&set);
+    assert!(found_in(&set, "new-back").is_empty());
+    assert_eq!(set.rebuilds(), 0);
+    let mut pending = vec![PathBuf::from(r"C:\")];
+    set.refresh_returned(&mut pending);
+    assert_eq!(
+        pending,
+        [PathBuf::from(r"C:\")],
+        "a requested walk is not a completed walk"
+    );
+    wait("the new file", || {
+        set.status().scanning.is_none()
+            && found_in(&set, "new-back") == [r"C:\Users\me\new-back.txt"]
+    });
+    set.refresh_returned(&mut pending);
+    assert!(pending.is_empty());
+    assert_eq!(set.rebuilds(), 1);
+}
+
 /// Two drives, `C:\Users\me` with a report and `D:\data` with a sheet.
 fn two_drives() -> Arc<FakeFs> {
     let fs = FakeFs::new();

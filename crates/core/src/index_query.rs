@@ -346,6 +346,10 @@ impl Query {
     /// Whether an item passes the filters (fuzzy name matching not included). `modified` is
     /// Unix seconds, 0 if unknown.
     pub fn accepts(&self, name: &str, is_dir: bool, size: u64, modified: i64) -> bool {
+        self.accepts_name(name, is_dir) && self.accepts_metadata(size, modified)
+    }
+
+    pub(crate) fn accepts_name(&self, name: &str, is_dir: bool) -> bool {
         match self.kind {
             Some(Kind::File) if is_dir => return false,
             Some(Kind::Folder) if !is_dir => return false,
@@ -363,6 +367,14 @@ impl Query {
                 return false;
             }
         }
+        if !self.types.is_empty() && !self.types.iter().any(|t| t.accepts(name, is_dir)) {
+            return false;
+        }
+        // Folders have no contents to search.
+        !(is_dir && self.content_needle().is_some())
+    }
+
+    pub(crate) fn accepts_metadata(&self, size: u64, modified: i64) -> bool {
         if let Some((lo, hi)) = self.size
             && !(lo..=hi).contains(&size)
         {
@@ -373,11 +385,7 @@ impl Query {
         {
             return false;
         }
-        if !self.types.is_empty() && !self.types.iter().any(|t| t.accepts(name, is_dir)) {
-            return false;
-        }
-        // Folders have no contents to search.
-        !(is_dir && self.content_needle().is_some())
+        true
     }
 
     fn apply_filter(&mut self, token: &str, clock: Clock) -> bool {

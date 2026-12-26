@@ -25,3 +25,9 @@ that start with "report", `a*b` names that start with "a" and end with "b", `*.p
 With filters but no name (`ext:pdf dm:7d`), results are listed newest first. Date keywords also work
 in the interface language (今天, 本周, 本週…). On the whole computer, what you open often ranks higher;
 turn it off or clear it in Settings › Search.
+
+On Windows, turn on **Everything integration** in Settings › Search to use the running
+[Everything](https://www.voidtools.com/) app’s index for This PC. Arke uses the default instance
+of Everything 1.4.1 or later for fixed NTFS and ReFS drives it covers. Arke indexes other drives
+itself. Both apps’ exclusions apply on covered drives. If Everything stops, Arke takes over;
+results may be incomplete while it catches up. Folder and subfolder searches are unchanged.

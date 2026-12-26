@@ -413,7 +413,8 @@ impl Explorer {
     fn already_lists(&self, results: &SearchResults) -> bool {
         self.search.results.as_ref().is_some_and(|shown| {
             let hits = self.search.relevance.as_ref().unwrap_or(&shown.hits);
-            shown.similar == results.similar
+            shown.truncated == results.truncated
+                && shown.similar == results.similar
                 && hits.len() == results.hits.len()
                 && hits
                     .iter()

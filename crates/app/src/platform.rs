@@ -33,6 +33,8 @@
 // Read in the menu host (`shell_host.rs`), which only Windows has.
 #[cfg(windows)]
 pub(crate) mod context_menu;
+#[cfg(windows)]
+pub(crate) use arke_platform::windows::everything;
 pub(crate) mod hotkey;
 pub(crate) mod http;
 pub(crate) mod sys;

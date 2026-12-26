@@ -425,6 +425,7 @@ fn search_settings_need_search_this_pc(cx: &mut TestAppContext) {
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     let skip_build = |cx: &mut VisualTestContext| settings(cx).search_skip_build_dirs;
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1200.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
     settings_category(cx, &t!("settings.search"));
@@ -439,6 +440,17 @@ fn search_settings_need_search_this_pc(cx: &mut TestAppContext) {
     };
     click_switch(cx);
     assert!(!skip_build(cx), "covered while whole-PC search is off");
+    #[cfg(windows)]
+    let click_everything = |cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds("search-everything").unwrap();
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    #[cfg(windows)]
+    {
+        click_everything(cx);
+        assert!(!settings(cx).search_everything);
+    }
 
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.global_search = true, cx));
@@ -446,6 +458,17 @@ fn search_settings_need_search_this_pc(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click_switch(cx);
     assert!(skip_build(cx), "works once whole-PC search is on");
+    #[cfg(windows)]
+    {
+        click_everything(cx);
+        assert!(settings(cx).search_everything);
+        assert!(cx.debug_bounds("modified search-everything").is_some());
+        let reset = cx.debug_bounds("reset search-everything").unwrap();
+        cx.simulate_click(reset.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(!settings(cx).search_everything);
+        assert!(cx.debug_bounds("modified search-everything").is_none());
+    }
 }
 
 /// Settings › Search with whole-PC search off: the dimmed sections ignore clicks, but the wheel
@@ -537,6 +560,16 @@ fn an_outdated_search_service_offers_an_update(cx: &mut TestAppContext) {
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_folder_to_exclude_is_found_by_name(cx: &mut TestAppContext) {
+    find_exclusion(cx, false);
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn a_covered_folder_to_exclude_is_found_by_name(cx: &mut TestAppContext) {
+    find_exclusion(cx, true);
+}
+
+fn find_exclusion(cx: &mut TestAppContext, external: bool) {
     use crate::settings::SettingsStore;
     let fs = FakeFs::new();
     let dir = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, 0);
@@ -576,6 +609,37 @@ fn a_folder_to_exclude_is_found_by_name(cx: &mut TestAppContext) {
         crate::global_search::GlobalSearch::local_service(cx)
             .is_some_and(|s| s.status().count.is_some() && s.status().scanning.is_none())
     });
+    #[cfg(windows)]
+    if external {
+        cx.update(|_, cx| {
+            crate::global_search::GlobalSearch::global(cx)
+                .unwrap()
+                .update(cx, |g, cx| {
+                    g.inject_everything(
+                        |_, _, _, visit| {
+                            for path in [
+                                r"C:\Games\steamapps",
+                                r"C:\Games\steamapps\steamcache",
+                                r"C:\steam.txt",
+                            ] {
+                                visit(crate::platform::everything::Item {
+                                    path: path.into(),
+                                    is_dir: !path.ends_with("txt"),
+                                    size: Some(0),
+                                    modified: Some(std::time::UNIX_EPOCH),
+                                    attributes: Some(0),
+                                });
+                            }
+                            Ok(true)
+                        },
+                        cx,
+                    );
+                })
+        });
+        cx.run_until_parked();
+    }
+    #[cfg(not(windows))]
+    let _ = external;
     let found = |cx: &mut VisualTestContext, folder: &str| {
         let (place, name) = folder.rsplit_once('\\').unwrap();
         let button = format!("{name}, {}", t!("settings.index_hot_exclude"));

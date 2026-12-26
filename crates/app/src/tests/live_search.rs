@@ -14,6 +14,105 @@ use crate::explorer::scope::Scope;
 use crate::global_search::{GlobalSearch, Roots};
 
 const DOCS: &str = r"C:\docs";
+#[cfg(windows)]
+#[gpui::test]
+fn failed_external_query_returns_to_native_then_recovers(cx: &mut TestAppContext) {
+    let mut pc = Pc::search(cx, vec![file("report-native.txt", 1)], "report", false);
+    pc.wait_hits("native", &["report-native.txt"]);
+    let global = pc.cx.update(|_, cx| GlobalSearch::global(cx).unwrap());
+    global.update(pc.cx, |g, cx| {
+        g.inject_everything(
+            |_, _, _, _| Err(std::io::ErrorKind::NotConnected.into()),
+            cx,
+        );
+    });
+    let stale = pc
+        .cx
+        .update(|_, cx| GlobalSearch::local_search(cx).unwrap());
+    wait_until(pc.cx, &pc.view, "native handback", |v| {
+        !stale.current() && v.pc_settled() && final_hits(v) == [r"C:\docs\report-native.txt"]
+    });
+    global.update(pc.cx, |g, cx| {
+        g.inject_everything(
+            |_, _, _, visit| {
+                visit(crate::platform::everything::Item {
+                    path: r"C:\report-external.txt".into(),
+                    is_dir: false,
+                    size: Some(1),
+                    modified: Some(std::time::UNIX_EPOCH),
+                    attributes: Some(0),
+                });
+                Ok(true)
+            },
+            cx,
+        )
+    });
+    wait_until(pc.cx, &pc.view, "returned to Everything", |v| {
+        v.pc_settled() && final_hits(v) == [r"C:\report-external.txt"]
+    });
+    let before = pc.queries();
+    pc.cx.executor().advance_clock(Duration::from_secs(2));
+    wait_until(pc.cx, &pc.view, "external refresh", |v| {
+        v.pc_queries() > before && v.pc_settled()
+    });
+    assert!(!stale.current());
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn partial_warning_clears_even_when_the_same_hits_return(cx: &mut TestAppContext) {
+    let mut pc = Pc::search(cx, vec![], "report", false);
+    let present = |cx: &mut VisualTestContext, complete: bool| {
+        cx.update(|_, cx| {
+            GlobalSearch::global(cx).unwrap().update(cx, |global, cx| {
+                fn one(visit: &mut dyn FnMut(crate::platform::everything::Item) -> bool) {
+                    visit(crate::platform::everything::Item {
+                        path: r"C:\report.txt".into(),
+                        is_dir: false,
+                        size: Some(4),
+                        modified: Some(std::time::UNIX_EPOCH),
+                        attributes: Some(0),
+                    });
+                }
+                if complete {
+                    global.inject_everything(
+                        |_, _, _, visit| {
+                            one(visit);
+                            Ok(true)
+                        },
+                        cx,
+                    );
+                } else {
+                    global.inject_everything(
+                        |_, _, _, visit| {
+                            one(visit);
+                            Ok(false)
+                        },
+                        cx,
+                    );
+                }
+                assert!(global.everything_only());
+            })
+        });
+    };
+    for complete in [false, true] {
+        let before = pc.queries();
+        present(pc.cx, complete);
+        wait_until(pc.cx, &pc.view, "fresh external response", |v| {
+            v.pc_queries() > before && v.pc_settled() && final_hits(v) == [r"C:\report.txt"]
+        });
+        let info = pc.view.update(pc.cx, |v, cx| v.info_parts(cx));
+        assert!(
+            info.iter()
+                .any(|part| part.contains("Everything:") && part.contains(r"C:\")),
+            "{info:?}"
+        );
+        assert_eq!(
+            info.contains(&t!("scope.everything_incomplete").into_owned()),
+            !complete
+        );
+    }
+}
 
 /// A window whose first tab searches "This PC" for `query` on a fake disk with `files` in
 /// `C:\docs` (and `\\nas\share` when `share`), once the index is built and nothing is left to ask.

@@ -21,6 +21,43 @@ fn folder(name: &str, changed: u64) -> Entry {
     Entry::new(name, EntryKind::Dir, 0, Some(at), 0)
 }
 
+#[test]
+fn external_ticks_only_wake_settled_queries_and_restore_recreated_paths() {
+    let searches = Arc::new(OpenSearches::default());
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&wakes);
+    let search = searches.open(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    });
+    let path = PathBuf::from(r"C:\report.txt");
+    let key = crate::path::key(&path);
+    let listed = || Listed {
+        hits: Arc::default(),
+        similar: false,
+        full: (false, false),
+        best: BestBy::Match,
+    };
+    search.begin("report", Clock::default());
+    search.leave_out(&[path]);
+    searches.refresh_external(|_| panic!("in flight"));
+    assert!(!search.due());
+    search.found(listed());
+    searches.refresh_external(|p| {
+        assert_eq!(p, Path::new(&key));
+        Some(crate::index::Seen::of(&file("report.txt", 1)))
+    });
+    assert_eq!(search.begin("report", Clock::default()), [key]);
+    search.found(listed());
+    searches.refresh_external(|_| panic!("already restored"));
+    assert!(search.due());
+    search.begin("", Clock::default());
+    search.found(listed());
+    searches.refresh_external(|_| panic!("empty"));
+    drop(search);
+    searches.refresh_external(|_| panic!("closed"));
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+}
+
 /// A search on screen over an index of `fs`, as the app keeps one.
 struct Watching {
     fs: Arc<FakeFs>,

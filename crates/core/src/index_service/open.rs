@@ -140,6 +140,36 @@ impl OpenSearches {
         }
     }
 
+    /// Recheck names suppressed after a deletion, and wake settled queries for an external index.
+    /// No filesystem work while holding the list or query lock.
+    pub fn refresh_external(&self, present: impl Fn(&Path) -> Option<Seen>) {
+        if !self.any() {
+            return;
+        }
+        for search in self.all() {
+            let (run, gone) = {
+                let state = search.state.lock();
+                if state.listed.is_none() || state.text.is_empty() || state.due {
+                    continue;
+                }
+                (state.run, Arc::clone(&state.gone))
+            };
+            for key in gone.iter() {
+                let path = Path::new(key);
+                if let Some(seen) = present(path) {
+                    if search.state.lock().run != run {
+                        break;
+                    }
+                    search.tell(&[Told {
+                        path: path.to_owned(),
+                        what: What::New(seen),
+                    }]);
+                }
+            }
+            search.set_due(Some(run));
+        }
+    }
+
     /// Tries the changes `told` on every search.
     pub(super) fn tell(&self, told: &[Told]) {
         if told.is_empty() {
