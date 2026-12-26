@@ -59,6 +59,17 @@ pub(super) fn search_default(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> An
     )
 }
 
+pub(super) fn type_to_search(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Search,
+        t!("settings.type_to_search"),
+        Some(t!("settings.type_to_search_desc")),
+        switch("type-to-search", p.s.type_to_search, |st| {
+            st.type_to_search = !st.type_to_search;
+        }),
+    )
+}
+
 pub(super) fn everything(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let mut description = t!("settings.search_everything_desc");
     if p.s.global_search

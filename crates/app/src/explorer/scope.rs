@@ -1278,6 +1278,7 @@ impl Explorer {
         &self,
         focused: bool,
         always: bool,
+        width: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let scope = self.scope();
@@ -1286,15 +1287,17 @@ impl Explorer {
         if here && self.query.is_empty() && !always {
             return None;
         }
+        let icon_only = width < theme::width_for_text(144.);
         Some(
             div()
                 .id("scope-chip")
                 .a11y_button(t!("scope.chip_tip"))
                 .aria_description(scope.label().to_string())
                 .h(theme::s_20())
-                .px(theme::s_6())
+                .px(if icon_only { theme::s_4() } else { theme::s_6() })
                 .flex()
-                .flex_none()
+                .flex_shrink(1.)
+                .min_w(theme::s_20())
                 .items_center()
                 .gap(theme::s_4())
                 .rounded(theme::r_4())
@@ -1313,32 +1316,27 @@ impl Explorer {
                     svg()
                         .path(scope.icon().path())
                         .size(theme::icon_sm())
+                        .flex_none()
                         .text_color(if here {
                             theme::text_subtle()
                         } else {
                             theme::signal()
                         }),
                 )
-                .when(!always, |d| d.child(self.scope_chip_label()))
-                // In the path box a long folder name is cut short, so the query keeps its room.
-                .when(always, |d| {
-                    d.max_w(crate::theme::width_for_text(160.))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .child(self.scope_chip_label()),
-                        )
-                        .child(
-                            svg()
-                                .path(Icon::ChevronRight.path())
-                                .size(theme::icon_sm())
-                                .flex_none()
-                                .with_transformation(gpui::Transformation::rotate(
-                                    gpui::radians(std::f32::consts::FRAC_PI_2),
-                                ))
-                                .text_color(theme::text_subtle()),
-                        )
+                .when(!icon_only, |d| {
+                    d.child(div().min_w_0().truncate().child(self.scope_chip_label()))
+                })
+                .when(always && !icon_only, |d| {
+                    d.max_w(theme::width_for_text(160.)).child(
+                        svg()
+                            .path(Icon::ChevronRight.path())
+                            .size(theme::icon_sm())
+                            .flex_none()
+                            .with_transformation(gpui::Transformation::rotate(gpui::radians(
+                                std::f32::consts::FRAC_PI_2,
+                            )))
+                            .text_color(theme::text_subtle()),
+                    )
                 })
                 // No tooltip while the strip it opens is showing: it would cover the strip.
                 .when(

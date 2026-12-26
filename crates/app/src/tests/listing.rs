@@ -4,7 +4,9 @@
 
 //! GPUI tests: listing a folder: loading, sorting, watching, selection and keyboard moves.
 
+use super::search::{enable_type_to_search, in_search_box};
 use super::*;
+use crate::explorer::scope::Scope;
 
 /// A permanently hung network share never blocks the UI: you can navigate elsewhere right away,
 /// and the stale request returning later doesn't overwrite the current view.
@@ -154,6 +156,66 @@ fn a_typed_letter_counts_once(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn type_to_search_filters_the_current_folder(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\root",
+        vec![
+            dir("docs"),
+            file("alpha.txt", 1),
+            file("beta.txt", 1),
+            file("bravo.txt", 1),
+        ],
+    );
+    fs.insert_dir(r"C:\root\docs", vec![file("brisk.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\root");
+    wait_until(cx, &view, "load", loaded(r"C:\root"));
+    enable_type_to_search(cx);
+
+    for (key, query) in [("b", "b"), ("r", "br")] {
+        cx.simulate_keystrokes(key);
+        assert!(in_search_box(cx));
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.scope(), Scope::Here);
+            assert!(!v.search.mode);
+            assert_eq!(v.query, query);
+            assert_eq!(v.filter_input_for_test().read(cx).committed_text(), query);
+            assert!(selected_names(v).is_empty());
+        });
+    }
+    assert_eq!(view.read_with(cx, |v, _| view_names(v)), ["bravo.txt"]);
+
+    cx.simulate_keystrokes("down x");
+    assert!(!in_search_box(cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.query, "br");
+        assert_eq!(selected_names(v), ["bravo.txt"]);
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |v, _| v.query.is_empty()));
+    cx.simulate_keystrokes("z z z z");
+    assert!(in_search_box(cx));
+    view.read_with(cx, |v, _| assert_eq!(v.query, "zzzz"));
+    assert_eq!(shell.beeps.load(Ordering::Relaxed), 0);
+    cx.simulate_keystrokes("escape");
+    assert!(!in_search_box(cx));
+    assert_eq!(
+        view.read_with(cx, |v, _| view_names(v)),
+        ["docs", "alpha.txt", "beta.txt", "bravo.txt"]
+    );
+
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.type_to_search = false, cx));
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("home b");
+    assert!(!in_search_box(cx));
+    assert_eq!(view.read_with(cx, |v, _| selected_names(v)), ["beta.txt"]);
+}
+
 /// Space arriving as a character, as remote desktop tools send typed keys: outside a name being
 /// typed it does what the Space key does (Quick Look); inside one it is a letter of the name.
 #[gpui::test]
@@ -273,6 +335,134 @@ fn an_input_method_selects_on_commit(cx: &mut TestAppContext) {
         view.update(cx, |v, _| selected_name(v)).as_deref(),
         Some("\u{6587}\u{6863}.txt")
     );
+}
+
+#[gpui::test]
+fn type_to_search_waits_for_committed_text(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\ime", vec![file("alpha.txt", 1), file("文档.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\ime");
+    wait_until(cx, &view, "load", loaded(r"C:\ime"));
+    enable_type_to_search(cx);
+    cx.simulate_keystrokes("down");
+    let mark = |cx: &mut VisualTestContext, text: &str| {
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.replace_and_mark_text_in_range(None, text, None, window, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    mark(cx, "wen");
+    assert!(cx.debug_bounds("list-ime-composition").is_some());
+    assert!(!in_search_box(cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(selected_names(v), ["alpha.txt"]);
+        assert!(v.query.is_empty());
+    });
+    mark(cx, "");
+    assert!(cx.debug_bounds("list-ime-composition").is_none());
+    assert!(!in_search_box(cx));
+    assert!(view.read_with(cx, |v, _| v.query.is_empty()));
+
+    mark(cx, "wen");
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.replace_text_in_range(None, "文档", window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("list-ime-composition").is_none());
+    assert!(in_search_box(cx));
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.query, "文档");
+        assert_eq!(v.filter_input_for_test().read(cx).committed_text(), "文档");
+        assert_eq!(view_names(v), ["文档.txt"]);
+    });
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("ctrl-alt-l->ł");
+    assert!(in_search_box(cx));
+    view.read_with(cx, |v, _| assert_eq!(v.query, "ł"));
+}
+
+/// The platform still has the list's input handler until the next paint. An IME can commit
+/// one word and start composing the next in the same message.
+#[gpui::test]
+fn type_to_search_keeps_input_before_the_next_frame(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\ime", vec![file("ré文.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\ime");
+    wait_until(cx, &view, "load", loaded(r"C:\ime"));
+    enable_type_to_search(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.replace_text_in_range(None, "r", window, cx);
+            v.replace_text_in_range(None, "é", window, cx);
+            v.replace_and_mark_text_in_range(None, "wen", Some(3..3), window, cx);
+            assert_eq!(v.marked_text_range(window, cx), Some(2..5));
+            assert_eq!(
+                v.selected_text_range(false, window, cx).unwrap().range,
+                5..5
+            );
+            assert_eq!(
+                v.text_for_range(0..5, &mut None, window, cx).unwrap(),
+                "réwen"
+            );
+        });
+    });
+    cx.run_until_parked();
+    assert!(in_search_box(cx));
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.query, "ré");
+        assert_eq!(v.filter_input_for_test().read(cx).text(), "réwen");
+    });
+    cx.simulate_input_method_text("文", false);
+    cx.simulate_keystrokes("space t");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.query, "ré文 t");
+        let input = v.filter_input_for_test().read(cx);
+        assert_eq!(input.selection(), "ré文 t".len().."ré文 t".len());
+    });
+}
+
+#[gpui::test]
+fn type_to_search_waits_for_a_dead_key_to_compose(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\accents", vec![file("été.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\accents");
+    wait_until(cx, &view, "load", loaded(r"C:\accents"));
+    enable_type_to_search(cx);
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("'->´").unwrap(),
+        is_held: false,
+        prefer_character_input: true,
+    });
+    assert!(!in_search_box(cx));
+    assert!(view.read_with(cx, |v, _| v.query.is_empty()));
+    cx.simulate_keystrokes("e->é");
+    assert!(in_search_box(cx));
+    view.read_with(cx, |v, _| assert_eq!(v.query, "é"));
+    cx.simulate_keystrokes("escape");
+    cx.simulate_alt_code_text("é");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.query, "é", "Alt+0233 is typed text");
+    });
+}
+
+#[gpui::test]
+fn type_to_search_keeps_spacing_in_an_empty_folder(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\empty", vec![]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\empty");
+    wait_until(cx, &view, "load", loaded(r"C:\empty"));
+    enable_type_to_search(cx);
+    cx.simulate_input_method_text("  ", false);
+    assert!(!in_search_box(cx));
+    cx.simulate_input_method_text("  MiXeD ł  ", false);
+    assert!(in_search_box(cx));
+    view.read_with(cx, |v, _| assert_eq!(v.query, "  MiXeD ł  "));
 }
 
 /// A character the list's keys leave (a letter typed with AltGr, as on a Polish keyboard) comes

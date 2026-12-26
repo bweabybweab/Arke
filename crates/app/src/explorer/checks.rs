@@ -102,8 +102,7 @@ impl Explorer {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    window.focus(&this.list_focus, cx);
+                    this.take_list_press(window, cx);
                     this.toggle_checked(ix, cx);
                 }),
             )
@@ -153,8 +152,7 @@ impl Explorer {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window: &mut Window, cx| {
-                    cx.stop_propagation();
-                    window.focus(&this.list_focus, cx);
+                    this.take_list_press(window, cx);
                     if this.search.mode {
                         this.search_check_all(state != Check::On);
                         cx.notify();

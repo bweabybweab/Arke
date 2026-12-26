@@ -576,9 +576,8 @@ impl Explorer {
         self.enter_search_box(in_box, window, cx);
     }
 
-    /// Which scope an empty search box opens on, the one decision every way into the box shares
-    /// (Ctrl+F, F6, the magnifier, a click on the box): the setting's (#513, #896), unless the box
-    /// is being typed in already (`in_box`) or holds a query or a scope, which stay.
+    /// Explicitly opening the box (Ctrl+F, F6, the magnifier or a click) uses the default scope
+    /// unless the box already has focus, a query or a scope. Typing in the list searches here.
     pub(crate) fn scope_on_entering(&self, in_box: bool, cx: &gpui::App) -> Option<scope::Scope> {
         if in_box
             || self.scope() != scope::Scope::Here

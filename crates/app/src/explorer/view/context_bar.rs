@@ -69,6 +69,7 @@ impl Explorer {
         let focused = state == layout::SearchBox::Typing;
         let active = !self.query.is_empty() || self.searching() || self.search.waiting.is_some();
         let collapsed = !in_path && width <= theme::h_ctl();
+        let tight = in_path && width < layout::search_min();
         // Not in use but holding text: it shows from its start and ends in "…"; the tooltip has
         // all of it.
         let summary = !focused && !collapsed && !self.query.is_empty();
@@ -83,7 +84,7 @@ impl Explorer {
         };
         // In the path box the scope chip leads, always shown, and opens the search panel.
         let lead_chip = if in_path {
-            self.render_scope_chip(focused, true, cx)
+            self.render_scope_chip(focused, true, width, cx)
         } else {
             None
         };
@@ -124,11 +125,11 @@ impl Explorer {
             .h(theme::h_ctl())
             .flex()
             .items_center()
-            .gap(theme::s_6())
+            .gap(if tight { theme::s_2() } else { theme::s_6() })
             .when(collapsed, gpui::Styled::justify_center)
             .when(!collapsed && !in_path, |d| d.pl(theme::s_12()).pr(theme::s_4()))
             // The path bar's padding, so the chip sits where the breadcrumbs start.
-            .when(in_path, |d| d.px(theme::s_4()))
+            .when(in_path && !tight, |d| d.px(theme::s_4()))
             .rounded(theme::r_8())
             .border_1()
             .map(|d| {
@@ -150,12 +151,12 @@ impl Explorer {
                 )
             })
             .children(tokens)
-            // Clip overflowing text so it doesn't draw under the scope chip.
+            // Keep the caret visible even in the narrowest split pane. The folder name gives way.
             .when(!collapsed, |d| {
                 d.child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(if tight { theme::icon_sm() } else { theme::s_32() })
                         .overflow_hidden()
                         .when(summary, |d| {
                             d.relative()
@@ -172,7 +173,7 @@ impl Explorer {
             })
             // Scope other than "this folder": show it on the right.
             .when(!collapsed && !in_path, |d| {
-                d.children(self.render_scope_chip(focused, false, cx))
+                d.children(self.render_scope_chip(focused, false, width, cx))
             })
             // In the path box: the × that clears the search and brings the path back.
             .when(in_path, |d| d.child(Self::path_search_close(cx)));

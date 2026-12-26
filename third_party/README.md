@@ -832,6 +832,8 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   `PlatformWindow::text_is_alt_code`: whether Alt was the last key let go, with no key pressed
   since. The character that comes then is the one Alt and the number pad's keys make. Programs that
   send Alt+Left as the pad's 4 make one too, and Arke beeped at a name nobody typed (#2719).
+  An arrow sent without the extended-key flag that already ran a command doesn't also type a
+  character on Alt-up (`handled_pad_arrow`); typing a number on the keypad still does.
 - Input method placement (`src/events.rs` `handle_ime_request`, `ime_caret_bounds`,
   `ime_caret_point`, `ime_physical_rect`, `client_rect_to_screen`, `ime_composition_form`,
   `ime_candidate_form`, `update_ime_position`, `update_ime_enabled`; `src/window.rs`
@@ -854,8 +856,9 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   When another field of the window takes the keyboard, what the input method was composing is
   given up; upstream left it going, so the input method took the new field's first keys. Empty
   text from an input method also changes nothing in a field with no composition; it replaced the
-  selection, so Escape in Arke's rename box emptied the name. Test:
-  `empty_text_changes_only_a_composition`. Worth offering upstream.
+  selection, so Escape in Arke's rename box emptied the name. When a commit moves the keyboard
+  and the same message starts a new composition in the receiving field, that composition stays.
+  Test: `empty_text_changes_only_a_composition`. Worth offering upstream.
 - A reader that waits for the UI thread (`src/ui_activity.rs` `wait_for_busy`, `READER_PARKED`
   and the wake in `begin`; `src/gpui_windows.rs` export; patch `0041-ui-activity-wait`). Arke's
   stall log used to read the mark four times a second for as long as the process ran, window

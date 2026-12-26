@@ -21,7 +21,7 @@ use gpui::{
     SharedString, UTF16Selection, Window, canvas, div, point, prelude::*, size,
 };
 
-use super::Explorer;
+use super::{Explorer, TypingIn};
 use crate::theme;
 
 /// The composition under way in the list, and where the list and its cursor item were drawn.
@@ -29,6 +29,8 @@ use crate::theme;
 pub(super) struct ListIme {
     /// What the input method is composing (its marked text); empty while nothing is.
     marked: String,
+    /// Typing moved focus to the filter, but the platform has this handler until the next paint.
+    pub(super) to_filter: bool,
     /// The cursor item's bounds on the last frame (window coordinates), drawn while the list had
     /// the keyboard.
     anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -44,6 +46,7 @@ impl ListIme {
     pub(super) fn clear(&mut self) -> bool {
         let had = !self.marked.is_empty();
         self.marked.clear();
+        self.to_filter = false;
         had
     }
 }
@@ -88,6 +91,12 @@ fn utf16_len(text: &str) -> usize {
 }
 
 impl Explorer {
+    /// A commit and the next composition can arrive in the same native message. Only the
+    /// handoff from typing continues the edit, not a click into another field.
+    fn handing_to_filter(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.list_ime.to_filter && self.typing_in(window, cx) == Some(TypingIn::Search)
+    }
+
     /// Whether the list takes an input method's text now: where typed letters do type-ahead.
     /// Not while searching or filtering (the keys go to the search box) nor under a dialog over
     /// the list; there the input method stays off in the list, as before.
@@ -173,9 +182,14 @@ impl EntityInputHandler for Explorer {
         &mut self,
         range: Range<usize>,
         adjusted_range: &mut Option<Range<usize>>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<String> {
+        if self.handing_to_filter(window, cx) {
+            return self.filter_input.update(cx, |input, cx| {
+                input.text_for_range(range, adjusted_range, window, cx)
+            });
+        }
         let marked = &self.list_ime.marked;
         let start = byte_offset(marked, range.start);
         let end = byte_offset(marked, range.end).max(start);
@@ -186,10 +200,15 @@ impl EntityInputHandler for Explorer {
     /// The caret is at the end of the composition (the list has no text of its own).
     fn selected_text_range(
         &mut self,
-        _ignore_disabled_input: bool,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        ignore_disabled_input: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
+        if self.handing_to_filter(window, cx) {
+            return self.filter_input.update(cx, |input, cx| {
+                input.selected_text_range(ignore_disabled_input, window, cx)
+            });
+        }
         let end = utf16_len(&self.list_ime.marked);
         Some(UTF16Selection {
             range: end..end,
@@ -199,14 +218,22 @@ impl EntityInputHandler for Explorer {
 
     fn marked_text_range(
         &self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
+        if self.handing_to_filter(window, cx) {
+            return self
+                .filter_input
+                .update(cx, |input, cx| input.marked_text_range(window, cx));
+        }
         (!self.list_ime.marked.is_empty()).then(|| 0..utf16_len(&self.list_ime.marked))
     }
 
-    fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.list_ime.clear() {
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.handing_to_filter(window, cx) {
+            self.filter_input
+                .update(cx, |input, cx| input.unmark_text(window, cx));
+        } else if self.list_ime.clear() {
             cx.notify();
         }
     }
@@ -215,11 +242,17 @@ impl EntityInputHandler for Explorer {
     /// as for typed letters.
     fn replace_text_in_range(
         &mut self,
-        _range: Option<Range<usize>>,
+        range: Option<Range<usize>>,
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.handing_to_filter(window, cx) {
+            self.filter_input.update(cx, |input, cx| {
+                input.replace_text_in_range(range, text, window, cx);
+            });
+            return;
+        }
         if self.list_ime.clear() {
             cx.notify();
         }
@@ -261,22 +294,32 @@ impl EntityInputHandler for Explorer {
             });
             return;
         }
-        // Alt let go after keys of the number pad makes a character of its own, which nobody may
-        // have meant to type (Alt+Left sent as the pad's 4): no sound says that nothing is named
-        // so (#2719).
+        // Alt codes can also come from mouse software: don't beep for them (#2719).
         let quiet = repeated || window.text_is_alt_code();
-        self.type_ahead(text, quiet, cx);
+        self.type_ahead(text, quiet, window, cx);
     }
 
     /// Text being composed: shown, and nothing is selected until it is committed.
     fn replace_and_mark_text_in_range(
         &mut self,
-        _range: Option<Range<usize>>,
+        range: Option<Range<usize>>,
         new_text: &str,
-        _new_selected_range: Option<Range<usize>>,
-        _window: &mut Window,
+        new_selected_range: Option<Range<usize>>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.handing_to_filter(window, cx) {
+            self.filter_input.update(cx, |input, cx| {
+                input.replace_and_mark_text_in_range(
+                    range,
+                    new_text,
+                    new_selected_range,
+                    window,
+                    cx,
+                );
+            });
+            return;
+        }
         // The keys composing it are a key press each: none between the clicks and the rename.
         self.press.rename_wait = None;
         if !self.takes_composed_text() {

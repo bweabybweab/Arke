@@ -225,6 +225,14 @@ impl Explorer {
         }
     }
 
+    /// A control that stops the press before it reaches the pane must activate its list too:
+    /// only the active pane owns the shared search box.
+    pub(super) fn take_list_press(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        self.activate_on_press(cx);
+        window.focus(&self.list_focus, cx);
+    }
+
     /// Before each render: measure widths, collect background results, start background work as
     /// needed (preview, parent, folder sizes).
     fn before_render(&mut self, window: &mut Window, cx: &mut Context<Self>) {

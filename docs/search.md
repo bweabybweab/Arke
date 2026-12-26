@@ -1,7 +1,11 @@
 # Search syntax
 
-Type in the search box (Ctrl+F). The panel below it picks the scope (this folder, subfolders or the
-whole computer) and the filters; Tab moves into it. Each lists the names that contain the words as
+Press Ctrl+F to open the search box in your default scope. To search just the current folder by
+starting to type in the file list, turn on **Settings › Search › Type to search**. After you press
+Down to move into the results, typing in the list leaves the query alone.
+
+The panel below the box picks the scope (this folder, subfolders or the whole computer) and the
+filters; Alt+Down moves into it. Each scope lists the names that contain the words as
 typed; names that only have their letters in order (`rprt` for `report`) wait under "Similar results"
 until it is opened, and show right away when nothing matches as typed. Start with `'` (`'report`) for
 exact matches only. Filters can also be typed and combined:

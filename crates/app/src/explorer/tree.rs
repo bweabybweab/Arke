@@ -233,8 +233,7 @@ impl Explorer {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        window.focus(&this.list_focus, cx);
+                        this.take_list_press(window, cx);
                         this.toggle_expanded(&name, cx);
                     }),
                 )

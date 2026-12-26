@@ -10,7 +10,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use arke_core::{Entry, NavKind, SearchHit, Selection};
-use gpui::{App, Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
+use gpui::{
+    App, Context, EntityInputHandler as _, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy,
+    Window,
+};
 
 use super::enter::{EnterIn, as_folder, folder_shortcut_target, is_shortcut_file, opens_here};
 use super::{
@@ -22,7 +25,7 @@ use super::{
     ToggleCursor, ViewColumns, ViewDetails, ViewMode, preview, spawn_thread,
 };
 use crate::press_guard::is_double_click;
-use crate::settings::Density;
+use crate::settings::{Density, SettingsStore};
 use crate::theme;
 
 /// What letting go of a press on a selected item does to the selection, unless it was dragged.
@@ -1335,8 +1338,7 @@ impl Explorer {
         }
     }
 
-    /// Type-to-select in the list. Disabled while filtering or searching, where keys go to the
-    /// filter box.
+    /// Typing in the list selects a name or starts a search in this folder.
     pub(super) fn on_list_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -1354,7 +1356,12 @@ impl Explorer {
             return;
         }
         let ks = &event.keystroke;
-        if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform {
+        // A dead key's accent is a preview, not committed text. Let the keyboard compose it.
+        if event.prefer_character_input
+            || ks.modifiers.control
+            || ks.modifiers.alt
+            || ks.modifiers.platform
+        {
             return;
         }
         let Some(text) = ks.key_char.as_deref() else {
@@ -1387,17 +1394,20 @@ impl Explorer {
         }
         // Taken here, the key is stopped, so Windows doesn't also make it a character for the
         // list's input method handler (`list_ime.rs`): a letter counts once.
-        if self.type_ahead(text, event.is_held, cx) {
+        if self.type_ahead(text, event.is_held, window, cx) {
             cx.stop_propagation();
         }
     }
 
-    /// Type-to-select with `text`, typed or committed by an input method (`list_ime.rs`). When no
-    /// name matches, the system's default sound says so, as in File Explorer (#1693), unless
-    /// `quiet` (the repeats of a held key). False when the list takes no type-ahead now: Space
-    /// outside a name being typed, searching or filtering (the keys go to the search box), nothing
-    /// listed.
-    pub(super) fn type_ahead(&mut self, text: &str, quiet: bool, cx: &mut Context<Self>) -> bool {
+    /// Takes text typed or committed by an input method (`list_ime.rs`). When jumping to a name,
+    /// a miss plays the system sound as in File Explorer (#1693), unless `quiet` (a held key).
+    pub(super) fn type_ahead(
+        &mut self,
+        text: &str,
+        quiet: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // Space starts no type-ahead: it is the Quick Look command's key (`space_preview_action`)
         // or selects (`on_list_key_down`). Inside a name being typed it is a letter.
         if text == " " && !self.typeahead.is_typing(Instant::now()) {
@@ -1405,6 +1415,23 @@ impl Explorer {
         }
         if self.search.mode || self.is_filtering() {
             return false;
+        }
+        if !text.trim().is_empty()
+            && self.list_focus.is_focused(window)
+            && self.model.is_some()
+            && !self.list_keeps_tab()
+            && !self.search_held()
+            && self.search.kept.is_none()
+            && SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).settings.type_to_search)
+        {
+            self.typeahead.reset();
+            // Focus selects all. Insert afterwards, in this folder regardless of the default scope.
+            self.focus_filter_input(window, cx);
+            self.list_ime.to_filter = true;
+            self.filter_input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, text, window, cx);
+            });
+            return true;
         }
         // The list on screen, so a match inside an expanded folder lands on its own row.
         let Some(list) = self.view() else {

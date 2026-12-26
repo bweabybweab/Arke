@@ -431,6 +431,14 @@ fn search_settings_need_search_this_pc(cx: &mut TestAppContext) {
     settings_category(cx, &t!("settings.search"));
     cx.run_until_parked();
     assert!(!settings(cx).global_search, "off by default");
+    assert!(!settings(cx).type_to_search);
+    click_drawn(cx, "type-to-search");
+    assert!(settings(cx).type_to_search);
+    assert!(cx.debug_bounds("modified type-to-search").is_some());
+    click_drawn(cx, "reset type-to-search");
+    assert!(!settings(cx).type_to_search);
+    assert!(cx.debug_bounds("modified type-to-search").is_none());
+
     let click_switch = |cx: &mut VisualTestContext| {
         let bounds = cx
             .debug_bounds("search-skip-build")
@@ -479,7 +487,7 @@ fn the_wheel_over_dimmed_settings_scrolls_the_page(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
-    cx.simulate_resize(gpui::size(px(1200.), px(500.)));
+    cx.simulate_resize(gpui::size(px(1200.), px(700.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
     settings_category(cx, &t!("settings.search"));

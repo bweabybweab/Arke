@@ -589,6 +589,7 @@ impl WindowsWindowInner {
             VIRTUAL_KEY(wparam.loword()) != VK_PACKET && lparam.0 & (0x1 << 30) != 0,
         );
         self.state.text_is_alt_code.set(false);
+        self.state.handled_pad_arrow.set(false);
         let Some(input) = handle_key_event(
             wparam,
             lparam,
@@ -609,6 +610,11 @@ impl WindowsWindowInner {
         };
 
         let handled = !func(input).propagate;
+        // Arke: a macro can send Alt+Left without the extended-key flag. Windows then
+        // translates Alt-up into a character even though navigation consumed the arrow.
+        if handled && pad_arrow(VIRTUAL_KEY(wparam.loword()), lparam) {
+            self.state.handled_pad_arrow.set(true);
+        }
 
         self.state.callbacks.input.set(Some(func));
 
@@ -635,6 +641,9 @@ impl WindowsWindowInner {
 
     fn handle_char_msg(&self, wparam: WPARAM) -> Option<isize> {
         let input = self.parse_char_message(wparam)?;
+        if self.state.text_is_alt_code.get() && self.state.handled_pad_arrow.take() {
+            return Some(0);
+        }
         self.with_input_handler(|input_handler| {
             input_handler.replace_text_in_range(None, &input);
         });
@@ -1126,7 +1135,15 @@ impl WindowsWindowInner {
         // says what was set, and a field typed in with no context takes Latin letters only
         // (D#2075). Asked only when the field changes, so frames cost nothing more.
         let field_changed = self.state.ime_field.replace(field) != field;
-        if field_changed && ime_enabled && self.state.ime_enabled.get() {
+        // A commit can move focus and the same message can already have started the next
+        // composition in the new field. Only cancel a composition left in the old field.
+        if field_changed
+            && ime_enabled
+            && self.state.ime_enabled.get()
+            && self
+                .with_input_handler(|handler| handler.marked_text_range().is_none())
+                .unwrap_or(false)
+        {
             cancel_composition(handle);
         }
         if ime_enabled == self.state.ime_enabled.get() {
@@ -2562,6 +2579,11 @@ fn paste_keystroke() -> Keystroke {
     }
 }
 
+/// Arke: non-extended arrow, not an actual digit typed for an Alt code (#2719).
+fn pad_arrow(key: VIRTUAL_KEY, lparam: LPARAM) -> bool {
+    matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) && lparam.0 & (1 << 24) == 0
+}
+
 fn parse_immutable(vkey: VIRTUAL_KEY) -> Option<String> {
     Some(
         match vkey {
@@ -3161,7 +3183,8 @@ mod tests {
     use super::{
         FrameInsets, button_vk, changes_field, frame_answer, frame_resizes_side, ime_caret_point,
         ime_physical_rect, in_client_area, is_resize_border, lost_release, mouse_activate_answer,
-        paste_keystroke, resize_band_width, resize_border_at, screen_lparam, taken_release,
+        pad_arrow, paste_keystroke, resize_band_width, resize_border_at, screen_lparam,
+        taken_release,
     };
     use crate::HiLoWord;
     use gpui::{MouseButton, NavigationDirection, PlatformInput};
@@ -3526,8 +3549,17 @@ mod tests {
         }
     }
 
-    /// The input method is given physical pixels of the client area: the caret's left edge half
-    /// way down for its windows, the character's whole box when it asks where one is (#2140).
+    #[test]
+    fn only_non_extended_arrows_can_conflict_with_alt_codes() {
+        use windows::Win32::Foundation::LPARAM;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LEFT, VK_NUMPAD4, VK_RIGHT};
+
+        assert!(pad_arrow(VK_LEFT, LPARAM(0x204b0001)));
+        assert!(pad_arrow(VK_RIGHT, LPARAM(0x204d0001)));
+        assert!(!pad_arrow(VK_LEFT, LPARAM(0x214b0001)));
+        assert!(!pad_arrow(VK_NUMPAD4, LPARAM(0x204b0001)));
+    }
+
     #[test]
     fn empty_text_changes_only_a_composition() {
         assert!(!changes_field("", None));
@@ -3536,6 +3568,8 @@ mod tests {
         assert!(changes_field("a", Some(0..1)));
     }
 
+    /// The input method is given physical pixels of the client area: the caret's left edge half
+    /// way down for its windows, the character's whole box when it asks where one is (#2140).
     #[test]
     fn ime_positions_are_physical_pixels() {
         let caret = gpui::Bounds::new(

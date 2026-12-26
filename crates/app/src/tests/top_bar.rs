@@ -291,6 +291,37 @@ fn each_pane_keeps_its_own_filter(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("path-filter-tag").is_none());
 }
 
+/// The checkbox takes the press itself, but the shared search box must follow its pane.
+#[gpui::test]
+fn type_to_search_follows_a_checkbox_into_the_other_pane(cx: &mut TestAppContext) {
+    let (ws, left, cx) = open_deep(cx, 1600.);
+    let right = split(&ws, &left, cx);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.show_checkboxes = true, cx));
+    });
+    super::search::enable_type_to_search(cx);
+    settle(cx);
+    let (list, height) = left.read_with(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let x = list.left() + theme::list_inset() + px(20.);
+    for (y, count) in [
+        (list.top() + height / 2., 1),
+        (list.top() - theme::h_header() / 2., 3),
+    ] {
+        right.update(cx, |_, cx| cx.emit(ExplorerEvent::Activated));
+        settle(cx);
+        press(cx, point(x, y));
+        assert_eq!(left.read_with(cx, |v, _| v.selection.len()), count);
+        assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), 0);
+        cx.simulate_keystrokes("f i");
+        assert!(searching(cx, &left));
+        assert!(super::search::in_search_box(cx));
+        left.read_with(cx, |v, _| assert_eq!(v.query, "fi"));
+        assert!(right.read_with(cx, |v, _| v.query.is_empty()));
+        cx.simulate_keystrokes("escape");
+    }
+}
+
 #[gpui::test]
 fn the_searched_pane_is_outlined_while_typing(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1600.);

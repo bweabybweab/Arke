@@ -1061,8 +1061,7 @@ impl Explorer {
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    window.focus(&this.list_focus, cx);
+                    this.take_list_press(window, cx);
                     this.toggle_group(&label, cx);
                 }),
             )

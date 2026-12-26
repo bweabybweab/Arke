@@ -585,6 +585,59 @@ fn ctrl_k_searches_the_whole_computer(cx: &mut TestAppContext) {
     assert!(in_box(cx));
 }
 
+/// A different default scope makes it visible if typing opens a regular search instead.
+pub(super) fn enable_type_to_search(cx: &mut VisualTestContext) {
+    use crate::explorer::scope::Scope;
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.type_to_search = true;
+                    st.search_default = Scope::Computer;
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn type_to_search_respects_list_commands(cx: &mut TestAppContext) {
+    use crate::explorer::scope::Scope;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\root", vec![file("alpha.txt", 1), file("beta.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\root");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\root"));
+    enable_type_to_search(cx);
+
+    cx.simulate_keystrokes("down space");
+    assert!(view.read_with(cx, |v, _| v.quick_look.open));
+    assert!(!in_search_box(cx));
+    cx.simulate_keystrokes("a");
+    assert!(!in_search_box(cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!view.read_with(cx, |v, _| v.quick_look.open));
+
+    cx.simulate_keystrokes("ctrl-k down");
+    cx.simulate_keystrokes("b");
+    assert!(!in_search_box(cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.scope(), Scope::Computer);
+        assert!(v.query.is_empty());
+    });
+    cx.simulate_keystrokes("ctrl-f");
+    assert!(in_search_box(cx));
+    cx.simulate_input("alpha");
+    cx.simulate_keystrokes("down x");
+    assert!(!in_search_box(cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.scope(), Scope::Computer);
+        assert_eq!(v.query, "alpha");
+    });
+}
+
 /// #388: Ctrl+F from this PC or subfolders with the cursor in the box (and the scope strip open)
 /// returns to this folder; from the list it only focuses the box and the scope stays.
 #[gpui::test]

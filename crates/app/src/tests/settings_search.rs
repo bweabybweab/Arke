@@ -310,6 +310,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
             &[
                 "settings.global_search",
                 "settings.search_default",
+                "settings.type_to_search",
                 "settings.skip_build_dirs",
                 "settings.search_everything",
                 "settings.service",

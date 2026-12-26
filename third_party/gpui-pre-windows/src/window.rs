@@ -74,6 +74,8 @@ pub struct WindowsWindowState {
     /// Arke: whether the last key message was Alt let go, so that a character after it is one of
     /// the number pad's (Alt+0233).
     pub text_is_alt_code: Cell<bool>,
+    /// An arrow sent as a number pad key already ran its shortcut. Its Alt release isn't text.
+    pub handled_pad_arrow: Cell<bool>,
     pub hovered: Cell<bool>,
     pub last_visibility: Cell<Option<WindowVisibility>>,
     pub direct_manipulation: DirectManipulationHandler,
@@ -241,6 +243,7 @@ impl WindowsWindowState {
             last_reported_capslock: Cell::new(last_reported_capslock),
             last_key_down_repeated: Cell::new(false),
             text_is_alt_code: Cell::new(false),
+            handled_pad_arrow: Cell::new(false),
             hovered: Cell::new(hovered),
             last_visibility: Cell::new(None),
             renderer: RefCell::new(renderer),

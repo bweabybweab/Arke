@@ -4290,23 +4290,59 @@ settings.search_default:
   sk: Predvolený rozsah vyhľadávania
   cs: Výchozí rozsah hledání
 settings.search_default_desc:
-  en: Where an empty search box starts, however you get into it
-  zh-TW: 空的搜尋框從哪個範圍開始，不論怎麼進入搜尋框
-  zh-CN: 空的搜索框从哪个范围开始，无论怎么进入搜索框
-  de: Womit ein leeres Suchfeld beginnt, egal wie Sie es öffnen
-  es: Dónde empieza un cuadro de búsqueda vacío, sin importar cómo se llegue a él
-  pt-BR: Onde uma caixa de pesquisa vazia começa, não importa como você chegue a ela
-  ja: 空の検索ボックスがどの範囲で始まるか。開き方によらず同じです
-  ru: "С чего начинается пустое поле поиска, как бы вы в него ни попали"
-  fr: "Où commence une zone de recherche vide, quelle que soit la façon d'y accéder"
-  ko: "어떤 방법으로 들어가든 빈 검색 상자가 시작하는 범위"
-  th: "จุดเริ่มต้นของช่องค้นหาที่ว่าง ไม่ว่าจะเข้าไปด้วยวิธีใด"
-  vi: Nơi một hộp tìm kiếm trống bắt đầu, dù bạn vào nó bằng cách nào
-  it: Da dove parte una casella di ricerca vuota, in qualunque modo vi si acceda
-  pl: Od czego zaczyna się puste pole wyszukiwania, niezależnie od sposobu jego otwarcia
-  uk: Звідки починається порожнє поле пошуку, незалежно від способу входу в нього
-  sk: Odkiaľ začína prázdne vyhľadávacie pole, bez ohľadu na to, ako sa doň dostanete
-  cs: Čím začíná prázdné vyhledávací pole, bez ohledu na to, jak se k němu dostanete
+  en: Where to search when you open the search box
+  zh-TW: 開啟搜尋框時要搜尋的範圍
+  zh-CN: 打开搜索框时要搜索的范围
+  de: Wo beim Öffnen des Suchfelds gesucht wird
+  es: Dónde buscar al abrir el cuadro de búsqueda
+  pt-BR: Onde pesquisar ao abrir a caixa de pesquisa
+  ja: 検索ボックスを開いたときの検索範囲
+  ru: Где искать при открытии поля поиска
+  fr: Où chercher à l’ouverture du champ de recherche
+  ko: 검색 상자를 열 때 검색할 범위
+  th: ขอบเขตการค้นหาเมื่อเปิดช่องค้นหา
+  vi: Phạm vi tìm kiếm khi mở hộp tìm kiếm
+  it: Dove cercare quando si apre la casella di ricerca
+  pl: Gdzie szukać po otwarciu pola wyszukiwania
+  uk: Де шукати після відкриття поля пошуку
+  sk: Kde hľadať po otvorení vyhľadávacieho poľa
+  cs: Kde hledat po otevření vyhledávacího pole
+settings.type_to_search:
+  en: Type to search
+  zh-TW: 輸入即搜尋
+  zh-CN: 输入即搜索
+  de: Zum Suchen tippen
+  es: Escribir para buscar
+  pt-BR: Digitar para pesquisar
+  ja: 入力して検索
+  ru: Поиск при вводе
+  fr: Saisir pour rechercher
+  ko: 입력하여 검색
+  th: พิมพ์เพื่อค้นหา
+  vi: Gõ để tìm kiếm
+  it: Digita per cercare
+  pl: Pisz, aby wyszukać
+  uk: Пошук під час введення
+  sk: Hľadať písaním
+  cs: Hledat psaním
+settings.type_to_search_desc:
+  en: Start typing in the file list to search this folder instead of jumping to a matching name
+  zh-TW: 在檔案清單中開始輸入時，搜尋此資料夾，而不是跳到名稱相符的項目
+  zh-CN: 在文件列表中开始输入时，搜索此文件夹，而不是跳到名称匹配的项目
+  de: Beim Tippen in der Dateiliste diesen Ordner durchsuchen, statt zu einem passenden Namen zu springen
+  es: Al escribir en la lista de archivos, buscar en esta carpeta en lugar de saltar a un nombre que coincida
+  pt-BR: Ao digitar na lista de arquivos, pesquisar nesta pasta em vez de ir para um nome correspondente
+  ja: ファイル一覧で入力を始めると、一致する名前の項目に移動する代わりに、このフォルダーを検索します
+  ru: При вводе в списке файлов искать в этой папке, а не переходить к совпадающему имени
+  fr: Lorsque vous tapez dans la liste des fichiers, rechercher dans ce dossier au lieu de passer au nom correspondant
+  ko: 파일 목록에서 입력을 시작하면 이름이 일치하는 항목으로 이동하는 대신 이 폴더를 검색합니다
+  th: เมื่อเริ่มพิมพ์ในรายการไฟล์ ให้ค้นหาในโฟลเดอร์นี้แทนการข้ามไปยังชื่อที่ตรงกัน
+  vi: Khi bắt đầu gõ trong danh sách tệp, tìm trong thư mục này thay vì chuyển đến tên khớp
+  it: Quando inizi a digitare nell’elenco dei file, cerca in questa cartella invece di passare a un nome corrispondente
+  pl: Gdy zaczniesz pisać na liście plików, przeszukaj ten folder zamiast przechodzić do pasującej nazwy
+  uk: Під час введення в списку файлів шукати в цій папці, а не переходити до відповідної назви
+  sk: Keď začnete písať v zozname súborov, hľadať v tomto priečinku namiesto prechodu na zodpovedajúci názov
+  cs: Když začnete psát v seznamu souborů, hledat v této složce místo přechodu na odpovídající název
 settings.search_history:
   en: "Put what you open first"
   zh-TW: "常用的排前面"

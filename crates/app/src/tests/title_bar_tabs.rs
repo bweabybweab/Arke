@@ -282,6 +282,28 @@ fn the_magnifier_starts_on_the_default_scope(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.scope()), Scope::Subfolders);
 }
 
+#[gpui::test]
+fn type_to_search_reveals_the_path_box(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
+    super::search::enable_type_to_search(cx);
+    cx.simulate_keystrokes("a space b");
+    settle(cx);
+    assert!(searching(cx, &view));
+    assert!(drawn(cx, "path-search-box"));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.query, "a b");
+        assert!(!v.quick_look.open);
+    });
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.query.is_empty()));
+    assert!(searching(cx, &view) && drawn(cx, "path-search-box"));
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(!searching(cx, &view));
+    assert!(drawn(cx, "path-bar"));
+}
+
 /// With a query the box stays the search, even without the keyboard; Ctrl+L shows the path
 /// (the query kept), and leaving it brings the search back. Esc in the box clears it first, and
 /// in the empty box brings the path back.
@@ -351,6 +373,58 @@ fn the_search_box_in_the_path_box_does_not_move_the_window(cx: &mut TestAppConte
     settle(cx);
     assert_eq!(cx.window_moves(), 0);
     assert!(searching(cx, &view));
+}
+
+#[gpui::test]
+fn type_to_search_leaves_room_for_text_in_a_narrow_split(cx: &mut TestAppContext) {
+    let folder = r"C:\A folder with a name much wider than the search field";
+    let fs = FakeFs::new();
+    fs.insert_many(folder, 3);
+    let (ws, cx) = setup_workspace(cx, fs, folder);
+    let left = ws.read_with(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &left, "load", loaded(folder));
+    cx.simulate_resize(size(px(1500.), px(650.)));
+    place(
+        cx,
+        TabLayout::Horizontal,
+        TabStripPlace::TitleBar,
+        NavPlace::SidebarTop,
+    );
+    left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    cx.run_until_parked();
+    let right = ws.read_with(cx, |ws, _| ws.pane_views()[1].clone());
+    wait_until(cx, &right, "right pane", loaded(folder));
+    super::search::enable_type_to_search(cx);
+    for (width, query) in [
+        (860., "fi"),
+        (860., "ext:txt fi"),
+        (992., "fi"),
+        (1200., "fi"),
+        (1600., "fi"),
+    ] {
+        cx.simulate_resize(size(px(width), px(650.)));
+        settle(cx);
+        cx.simulate_input(query);
+        settle(cx);
+        assert!(drawn(cx, "path-bar") && searching(cx, &right));
+        let bar = bounds(cx, "path-search-box");
+        let close = bounds(cx, "path-search-close");
+        let field = right.read_with(cx, |v, cx| {
+            assert_eq!(v.query, query);
+            v.filter_input_for_test()
+                .read(cx)
+                .bounds_for_test()
+                .unwrap()
+        });
+        assert!(
+            field.size.width >= theme::icon_sm()
+                && field.left() >= bar.left()
+                && field.right() <= close.left()
+                && close.right() <= bar.right(),
+            "{width}: field {field:?}, close {close:?}, bar {bar:?}"
+        );
+        cx.simulate_keystrokes("escape escape");
+    }
 }
 
 /// Mockup Ⓒ: each pane of a split has its own box; Ctrl+F searches the active one, and the

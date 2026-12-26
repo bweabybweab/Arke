@@ -1111,6 +1111,8 @@ pub(crate) struct Settings {
     pub(crate) external_preview_switch: String,
     /// Where the search box searches when Ctrl+F opens it (#513).
     pub(crate) search_default: crate::explorer::scope::Scope,
+    /// Typing in the file list searches this folder instead of selecting a name.
+    pub(crate) type_to_search: bool,
     /// Ctrl+T searches the whole PC. Needs an index, off by default.
     pub(crate) global_search: bool,
     /// Global search skips build and package cache folders (`node_modules`, Rust `target`, ...).
@@ -1535,6 +1537,7 @@ impl Default for Settings {
             external_preview: String::new(),
             external_preview_switch: String::new(),
             search_default: crate::explorer::scope::Scope::default(),
+            type_to_search: false,
             global_search: false,
             search_network: Vec::new(),
             search_network_auto: true,
@@ -4103,6 +4106,7 @@ mod tests {
         let mine = Settings {
             density: Density::Compact,
             show_hidden: true,
+            type_to_search: true,
             taskbar_pins_id: Some("mine".into()),
             ..Settings::default()
         };
@@ -4129,6 +4133,7 @@ mod tests {
         };
         let applied = other.imported(back);
         assert_eq!(applied.density, Density::Compact);
+        assert!(applied.type_to_search);
         assert_eq!(applied.taskbar_pins_id.as_deref(), Some("other"));
 
         assert!(matches!(
@@ -4520,6 +4525,7 @@ mod tests {
         let mut s = Settings::default();
         s.toggle_pin(Path::new(r"C:\a"), &[]);
         s.density = Density::Compact;
+        s.type_to_search = true;
         save(&path, &s).unwrap();
         assert_eq!(load(&path), Some(s.clone()));
         // Old settings files with missing fields get defaults.
@@ -4527,6 +4533,10 @@ mod tests {
         let old = load(&path).unwrap();
         assert_eq!(old.pinned, [PathBuf::from(r"D:\x")]);
         assert_eq!(old.tab_layout, TabLayout::Vertical);
+        assert!(!old.type_to_search);
+        let (invalid, unread) = decode_noting(br#"{"type_to_search":"on"}"#).unwrap();
+        assert!(!invalid.type_to_search);
+        assert!(unread.iter().any(|k| k == "type_to_search"));
         assert!(
             old.show_extensions
                 && old.show_thumbnails

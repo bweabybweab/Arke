@@ -159,7 +159,7 @@ impl Explorer {
                     }
                 })
                 .flex()
-                .flex_none()
+                .min_w_0()
                 .items_center()
                 .gap(theme::s_2())
                 .h(theme::s_20())
@@ -170,7 +170,7 @@ impl Explorer {
                 .text_size(theme::fs_12())
                 .text_color(theme::text())
                 .when(counted, |d| d.tooltip_below(all.clone()))
-                .child(div().whitespace_nowrap().child(label.clone()))
+                .child(div().min_w_0().truncate().child(label.clone()))
                 .child(
                     div()
                         .id(("filter-token-remove", ix))
@@ -206,7 +206,8 @@ impl Explorer {
             div()
                 .debug_selector(|| "filter-tokens".to_owned())
                 .flex()
-                .flex_none()
+                .min_w_0()
+                .overflow_hidden()
                 .items_center()
                 .gap(theme::s_4())
                 .children(tokens)
