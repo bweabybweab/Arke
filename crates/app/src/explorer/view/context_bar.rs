@@ -103,12 +103,21 @@ impl Explorer {
             })
             .key_context("FilterBar")
             .on_action(cx.listener(Self::filter_to_list))
-            // Backspace at the start of the text takes the last token.
+            // A held Backspace can erase the query, but must not repeat into Go up on the list.
             .capture_action(
-                cx.listener(|this, _: &crate::text_input::Backspace, _, cx| {
-                    if this.backspace_into_tokens(cx) {
+                cx.listener(|this, _: &crate::text_input::Backspace, window, cx| {
+                    if this.filter_input.read(cx).menu_open() {
                         cx.stop_propagation();
+                        return;
                     }
+                    if this.search_box_empty(cx) {
+                        if !window.key_event_is_held() {
+                            this.exit_search(window, cx);
+                        }
+                    } else if !this.backspace_into_tokens(cx) {
+                        return;
+                    }
+                    cx.stop_propagation();
                 }),
             )
             .w_full()
@@ -191,7 +200,6 @@ impl Explorer {
             .when(
                 focused
                     && !self.shows_shelf()
-                    && !self.panel.dismissed
                     && (self.query.is_empty() || self.panel.strip_open)
                     && !self.filter_input.read(cx).menu_open(),
                 |d| d.child(self.render_scope_strip(width, window, cx)),
@@ -204,9 +212,8 @@ impl Explorer {
             .size(crate::components::IconButtonSize::Small)
             .into_div()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.reset_filter(cx);
-                window.focus(&this.list_focus, cx);
-                cx.notify();
+                cx.stop_propagation();
+                this.exit_search(window, cx);
             }))
     }
 

@@ -427,6 +427,11 @@ impl Explorer {
         }
     }
 
+    /// Tokens belong to the query; uncommitted input may only be in the text box.
+    pub(super) fn search_box_empty(&self, cx: &gpui::App) -> bool {
+        self.query.is_empty() && self.filter_input.read(cx).text().is_empty()
+    }
+
     pub(super) fn on_filter_event(
         &mut self,
         _: &Entity<TextInput>,
@@ -448,7 +453,7 @@ impl Explorer {
             InputEvent::Confirm => {
                 // In the empty box: into the search panel, so the scope and filters are reached
                 // without Tab stopping there (#795).
-                if self.query.is_empty() && self.filter_input.read(cx).text().is_empty() {
+                if self.search_box_empty(cx) {
                     self.enter_panel(window, cx);
                     return;
                 }
@@ -479,18 +484,7 @@ impl Explorer {
                     self.open_index(ix, cx);
                 }
             }
-            InputEvent::Cancel => {
-                // The search box in the path box (tabs in the title bar): Esc empties it first and
-                // keeps it, as a query keeps it there; Esc in the empty box brings the path back.
-                if self.display.search_in_path && self.search_held() {
-                    self.reset_filter(cx);
-                    cx.notify();
-                    return;
-                }
-                self.reset_filter(cx);
-                window.focus(&self.list_focus, cx);
-                cx.notify();
-            }
+            InputEvent::Cancel => self.exit_search(window, cx),
         }
     }
 
@@ -517,30 +511,41 @@ impl Explorer {
         cx.notify();
     }
 
+    /// Both layouts put the keyboard back on the unfiltered list.
+    pub(super) fn exit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset_filter(cx);
+        window.focus(&self.list_focus, cx);
+        cx.notify();
+    }
+
     /// Clears the filter text and leaves search mode. The shelf's list stays, whole again.
     pub(super) fn reset_filter(&mut self, cx: &mut Context<Self>) {
         let typed = !self.query.is_empty();
-        if typed {
-            self.filter_input
-                .update(cx, |input, cx| input.set_text("", cx));
-        }
+        // Even an empty box can undo the deletion of the previous search.
+        self.filter_input
+            .update(cx, |input, cx| input.set_text("", cx));
         self.query.clear();
         self.filter_terms.clear();
+        self.panel.menu = None;
+        self.panel.strip_open = false;
+        self.similar.close();
+        self.similar.unfocus();
         self.search.kept = None;
-        // A scope still waiting for the first character goes too, with its "Search in this
-        // folder" root.
+        self.search.within = None;
         if self.search.waiting.take().is_some() {
-            self.search.within = None;
             self.refresh_placeholders(&rust_i18n::locale(), cx);
         }
         if self.shows_shelf() {
             if typed {
                 self.update_search(cx);
             }
-            return;
+        } else if self.search.mode {
+            self.set_search_mode(false, cx);
+        } else if typed {
+            // The filtered row number may point to a different file in the full list.
+            self.filter.clear();
+            self.resolve_cursor();
         }
-        self.set_search_mode(false, cx);
-        self.ensure_filtered(cx);
     }
 
     /// Input placeholders. They're set at creation, so reset them when the language or search mode
@@ -643,7 +648,6 @@ impl Explorer {
     }
 
     pub(super) fn focus_filter_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.panel.dismissed = false;
         self.filter_input.update(cx, TextInput::select_all_text);
         let focus = self.filter_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);

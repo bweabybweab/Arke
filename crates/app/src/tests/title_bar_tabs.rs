@@ -297,16 +297,12 @@ fn type_to_search_reveals_the_path_box(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     settle(cx);
     assert!(view.read_with(cx, |v, _| v.query.is_empty()));
-    assert!(searching(cx, &view) && drawn(cx, "path-search-box"));
-    cx.simulate_keystrokes("escape");
-    settle(cx);
-    assert!(!searching(cx, &view));
-    assert!(drawn(cx, "path-bar"));
+    assert!(cx.update(|window, cx| view.read(cx).focus_handle(cx).is_focused(window)));
+    assert!(drawn(cx, "path-bar") && !drawn(cx, "path-search-box"));
 }
 
 /// With a query the box stays the search, even without the keyboard; Ctrl+L shows the path
-/// (the query kept), and leaving it brings the search back. Esc in the box clears it first, and
-/// in the empty box brings the path back.
+/// (the query kept), and leaving it brings the search back. Esc exits search in one press.
 #[gpui::test]
 fn a_query_keeps_the_search_box(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
@@ -332,15 +328,33 @@ fn a_query_keeps_the_search_box(cx: &mut TestAppContext) {
     settle(cx);
     cx.simulate_keystrokes("escape");
     settle(cx);
-    assert!(
-        view.read_with(cx, |v, _| v.query.is_empty()),
-        "Esc clears it first"
-    );
-    assert!(searching(cx, &view) && drawn(cx, "path-search-box"));
-    cx.simulate_keystrokes("escape");
-    settle(cx);
+    assert!(view.read_with(cx, |v, _| v.query.is_empty()));
     assert!(!searching(cx, &view));
     assert!(drawn(cx, "path-bar"));
+}
+
+#[gpui::test]
+fn backspace_leaves_the_path_search_only_when_already_empty(cx: &mut TestAppContext) {
+    let (_ws, view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
+    super::search::enable_type_to_search(cx);
+    cx.simulate_keystrokes("a home backspace");
+    assert_eq!(view.read_with(cx, |v, _| v.query.clone()), "a");
+    cx.simulate_keystrokes("end backspace");
+    settle(cx);
+    assert!(searching(cx, &view) && drawn(cx, "path-search-box"));
+    repeat_of(cx, "backspace");
+    assert!(searching(cx, &view), "holding Backspace only deletes text");
+    cx.simulate_keystrokes("backspace");
+    repeat_of(cx, "backspace");
+    settle(cx);
+    assert!(drawn(cx, "path-bar") && !drawn(cx, "path-search-box"));
+    assert!(cx.update(|window, cx| view.read(cx).focus_handle(cx).is_focused(window)));
+    assert!(view.read_with(cx, |v, _| loaded(DEEP)(v)));
+    cx.simulate_keystrokes("ctrl-f ctrl-z");
+    assert!(
+        view.read_with(cx, |v, _| v.query.is_empty()),
+        "Undo starts fresh after exit"
+    );
 }
 
 /// Opened and left empty (a click in the list), the box goes back to the path.
@@ -423,7 +437,7 @@ fn type_to_search_leaves_room_for_text_in_a_narrow_split(cx: &mut TestAppContext
                 && close.right() <= bar.right(),
             "{width}: field {field:?}, close {close:?}, bar {bar:?}"
         );
-        cx.simulate_keystrokes("escape escape");
+        cx.simulate_keystrokes("escape");
     }
 }
 

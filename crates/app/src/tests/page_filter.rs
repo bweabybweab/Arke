@@ -52,8 +52,8 @@ fn in_page_box(cx: &mut VisualTestContext, name: &str) -> bool {
 }
 
 /// #559: Ctrl+F on the Recycle Bin goes to its own search box (not to the folder under it), which
-/// filters the bin by name and by original location. Down picks the first match, Esc unwinds the
-/// selection and then the filter, and clearing brings every item back.
+/// filters the bin by name and by original location. Down picks the first match. Esc clears the
+/// selection and the filter together, bringing every item back.
 #[gpui::test]
 fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -89,6 +89,20 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
         "Ctrl+F is in the bin's own box, which says what it searches"
     );
     assert!(!super::search::in_search_box(cx));
+    cx.simulate_keystrokes("shift-f10 backspace escape");
+    assert!(in_page_box(
+        cx,
+        &format!("{} (Ctrl+F)", t!("recycle.search_placeholder"))
+    ));
+    cx.simulate_keystrokes("x backspace backspace");
+    assert!(bin_focused(cx));
+    assert_eq!(shown_page(cx), bin);
+    cx.simulate_keystrokes("ctrl-f ctrl-z");
+    assert_eq!(
+        shown(cx),
+        all,
+        "a fresh search cannot undo the old deletion"
+    );
 
     // By name, fuzzily as in a folder.
     cx.simulate_input("rpt");
@@ -113,12 +127,11 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     assert_eq!(bin_selected(cx), ["notes.txt"]);
     assert_eq!(bin_status(cx), one_selected());
 
-    // Esc on the list: the selection first, then the filter, then (once more) the page.
+    // Esc on the filtered list clears the selection and the filter together, not the page.
     cx.simulate_keystrokes("escape");
+    repeat_of(cx, "escape");
     assert!(bin_selected(cx).is_empty());
     assert_ne!(bin_status(cx), one_selected());
-    assert_eq!(shown(cx), ["notes.txt"]);
-    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert_eq!(shown(cx), all, "clearing the filter restores the list");
     assert_eq!(shown_page(cx), bin);
@@ -195,6 +208,10 @@ fn ctrl_f_on_home_searches_this_pc(cx: &mut TestAppContext) {
             "Ctrl+F is in Home's box, which names this PC"
         );
 
+        cx.simulate_keystrokes("backspace");
+        assert!(!in_page_box(cx, &t!("filter.computer_placeholder")));
+        assert_eq!(shown_page(cx), home);
+        cx.simulate_keystrokes("ctrl-f");
         let section = t!("scope.section").into_owned();
         let strip_shown = |cx: &mut VisualTestContext| {
             screen::Screen::read(cx)

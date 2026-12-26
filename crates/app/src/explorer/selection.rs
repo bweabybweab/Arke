@@ -667,9 +667,8 @@ impl Explorer {
         }
         if self.query.is_empty() && self.shows_shelf() {
             self.search_check_all(false);
-        } else if !self.query.is_empty() || self.search.mode {
+        } else if self.search_held() {
             self.reset_filter(cx);
-            self.resolve_cursor();
         } else {
             self.selection.clear();
             self.drop_level_pick();

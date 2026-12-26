@@ -2792,6 +2792,16 @@ impl Shell for FakeShell {
     }
 }
 
+/// The key repeating while it is held down (what the keyboard sends after its delay).
+fn repeat_of(cx: &mut VisualTestContext, key: &'static str) {
+    cx.simulate_event(gpui::KeyDownEvent {
+        // With the character the keyboard sends along, as Windows' key messages do.
+        keystroke: gpui::Keystroke::parse(key).unwrap().with_simulated_ime(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+}
+
 fn file(name: &str, size: u64) -> Entry {
     Entry::new(name, EntryKind::File, size, None, 0)
 }

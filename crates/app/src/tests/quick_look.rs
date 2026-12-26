@@ -182,17 +182,6 @@ fn ctrl_wheel_zooms_text_in_quick_look(cx: &mut TestAppContext) {
     assert!(!view.update(cx, |v, _| v.quick_look.open));
 }
 
-/// The key repeating while it is held down (what the keyboard sends after its delay).
-fn repeat_of(cx: &mut VisualTestContext, key: &'static str) {
-    cx.simulate_event(gpui::KeyDownEvent {
-        // With the character the keyboard sends along, as Windows' key messages do.
-        keystroke: gpui::Keystroke::parse(key).unwrap().with_simulated_ime(),
-        is_held: true,
-        prefer_character_input: false,
-    });
-    cx.run_until_parked();
-}
-
 /// A folder (empty) and files to hold keys over.
 fn held_keys_folder() -> Arc<FakeFs> {
     let fs = FakeFs::new();

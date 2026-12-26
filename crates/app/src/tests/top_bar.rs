@@ -442,8 +442,12 @@ fn conditions_are_tokens_in_the_search_box(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("backspace");
     assert!(terms(cx).is_empty(), "then takes the last token");
     assert_eq!(query(cx), "");
+    assert!(searching(cx, &view));
+    cx.simulate_keystrokes("backspace");
+    assert!(!searching(cx, &view), "only an empty box exits");
 
     // Typed by hand: a token once a space ends it; the text goes on after it.
+    cx.dispatch_action(FocusFilter);
     cx.simulate_input("ext:txt ");
     assert_eq!(terms(cx), ["ext:txt"]);
     assert_eq!(typed(cx), "");
@@ -463,6 +467,7 @@ fn conditions_are_tokens_in_the_search_box(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert_eq!(query(cx), "");
     assert!(terms(cx).is_empty());
+    assert!(!searching(cx, &view));
 }
 
 /// A box too narrow for every token shows one counting them, and its × removes them all; a wide

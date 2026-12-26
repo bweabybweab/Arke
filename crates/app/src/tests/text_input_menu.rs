@@ -359,9 +359,17 @@ fn right_click_on_the_empty_search_box_gives_a_working_edit_menu(cx: &mut TestAp
     // The menu is in a window of its own, over the panel and everything else in the window.
     let (_, paste) = menu_item(E::Paste, cx);
     assert!(!paste.is_empty(), "paste row drawn over {panel:?}");
+    cx.simulate_keystrokes("backspace");
+    assert!(rows(&input, cx).is_some(), "Backspace stays in the menu");
     click_item(E::Paste, cx);
     assert_eq!(text(&input, cx), "report");
     assert!(rows(&input, cx).is_none());
+
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("ext:txt ");
+    cx.simulate_keystrokes("shift-f10 backspace escape");
+    assert_eq!(super::search::search_tokens(cx), ["ext:txt"]);
+    assert!(super::search::in_search_box(cx));
 }
 
 /// A settings field: the edit menu from the keyboard (Shift+F10), the arrows choose a row

@@ -32,7 +32,7 @@ Arke's default shortcuts do not use Insert or Caps Lock, the modifier keys of NV
 | Ctrl+B | Show or hide the sidebar (F6 skips the sidebar while it is hidden) |
 | Ctrl+L or Alt+D | Go straight to the path bar |
 | Ctrl+F | Go straight to the search box |
-| Esc | In the sidebar, the toolbar or the search panel: go back toward the file list |
+| Esc | In the sidebar or toolbar, go back toward the file list |
 
 ## File list
 
@@ -291,16 +291,16 @@ opens the path in the same tab, and Esc goes back to Home.
 | (none by default) | Bring Arke forward from any program, with the cursor in Search this PC: set it in Settings › Keyboard shortcuts (needs Ctrl, Alt or Win in the key) |
 | Alt+S | Switch search mode |
 | Down | From the box, move into the results |
-| Backspace | At the start of the box, remove the last filter token (type, size, date) |
+| Backspace | At the start of the text, remove the last filter token. Press again in an empty box to exit search without going up a folder |
 | Space | After a filter typed in the box (`ext:pdf`, `size:>1mb`...), make it a token |
-| Esc | In the box, clear the text and its filter tokens |
+| Esc | Exit search, clear the text and all filters, and return to the file list |
 | Tab | From the box on to the file list, past the search panel |
 | Alt+Down, or Enter in the empty box | Into the search panel (scope and filters) |
 | Tab, Shift+Tab | In the search panel: on to the file list, back to the box |
 | Up, Down, Left, Right, Home, End | Move inside the panel; the scopes are a radio group, Left and Right choose one |
 | Enter or Space | Use the row under the cursor |
 | Delete or Backspace | Remove the filter under the cursor |
-| Esc | Close an open menu, then the panel |
+| Esc | In the search panel, close an open menu first. Otherwise exit search and clear all filters |
 
 The search box shows the filters as tokens before the text and the scope on its right; a box too narrow for every token shows one counting them. The [search syntax](search.md) has its own page.
 
@@ -375,7 +375,7 @@ Sections that expand and dropdowns open with Enter, or with the screen reader's 
 | Delete, Shift+Delete | Delete the selected items permanently, after the confirmation (Recycle Bin) |
 | Enter, Shift+F10 or the Menu key | The menu of the item the keyboard is on (Recycle Bin): Restore, Open original location, Cut, Delete permanently, with access keys as in a folder's menu |
 | F5 | Reload (Recycle Bin) |
-| Esc | Close the dialog, clear the selection, then the Recycle Bin's filter, then close the page (also the Properties window and the network connection dialog) |
+| Esc | Close the dialog, clear the Recycle Bin's selection and filter together, then close the page (also the Properties window and the network connection dialog) |
 
 ## Text boxes
 

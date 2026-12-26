@@ -638,6 +638,150 @@ fn type_to_search_respects_list_commands(cx: &mut TestAppContext) {
     });
 }
 
+/// The cursor in the filtered list was row zero, but Enter must still open the chosen file.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn exit_search_keeps_enter_on_the_selected_file(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\files", vec![file("a.txt", 1), file("report.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\files");
+    wait_until(cx, &view, "load", loaded(r"C:\files"));
+    for exit in ["escape", "alt-down escape", "down escape"] {
+        cx.simulate_keystrokes("end ctrl-f");
+        cx.simulate_input("report");
+        assert_eq!(view.read_with(cx, |v, _| view_names(v)), ["report.txt"]);
+        cx.simulate_keystrokes(exit);
+        repeat_of(cx, "escape");
+        assert_eq!(view.read_with(cx, |v, _| selected_names(v)), ["report.txt"]);
+        cx.simulate_keystrokes("enter");
+        wait_shell("file opened", || !shell.opened.lock().is_empty());
+        assert_eq!(
+            shell.opened.lock().pop(),
+            Some(PathBuf::from(r"C:\files\report.txt")),
+            "{exit}"
+        );
+    }
+}
+
+#[gpui::test]
+fn an_empty_search_owns_backspace_until_the_next_press(cx: &mut TestAppContext) {
+    use crate::explorer::scope::Scope;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\root", vec![dir("here")]);
+    fs.insert_many(r"C:\root\here", 3);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\root\here");
+    let view = ws.read_with(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\root\here"));
+    for keys in [
+        "ctrl-f backspace",
+        "ctrl-k down backspace",
+        "ctrl-shift-f alt-down backspace",
+    ] {
+        cx.simulate_keystrokes(keys);
+        repeat_of(cx, "backspace");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.scope(), Scope::Here, "{keys}");
+            assert_eq!(v.display_path(), Some(Path::new(r"C:\root\here")), "{keys}");
+        });
+    }
+    cx.simulate_keystrokes("ctrl-f a b c backspace");
+    repeat_of(cx, "backspace");
+    assert_eq!(view.read_with(cx, |v, _| v.query.clone()), "a");
+    cx.simulate_keystrokes("escape");
+
+    // Clearing the last facet in the panel must not turn a repeat into an exit or Go up.
+    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_input("type:image ");
+    cx.simulate_keystrokes("alt-down down backspace");
+    assert!(view.read_with(cx, |v, _| v.query.is_empty()));
+    repeat_of(cx, "backspace");
+    assert!(panel_read(cx).0);
+    cx.simulate_keystrokes("backspace");
+    assert!(!panel_shown(cx));
+
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.shortcuts
+                        .insert("select_all".to_owned(), vec!["backspace".to_owned()]);
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-k down backspace");
+    repeat_of(cx, "backspace");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.scope(), Scope::Here);
+        assert_eq!(v.selection.len(), 1);
+    });
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(view.read_with(cx, |v, _| v.selection.len()), 3);
+}
+
+#[gpui::test]
+fn holding_escape_in_a_filter_menu_only_dismisses_the_menu(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\here", 2);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\here");
+    let view = ws.read_with(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\here"));
+    cx.simulate_keystrokes("ctrl-f f alt-down down enter");
+    assert!(panel_read(cx).2.is_some());
+    cx.simulate_keystrokes("escape");
+    repeat_of(cx, "escape");
+    let (in_panel, _, menu) = panel_read(cx);
+    assert!(in_panel && menu.is_none());
+    assert_eq!(view.read_with(cx, |v, _| v.query.clone()), "f");
+    cx.simulate_keystrokes("escape");
+    assert!(!panel_shown(cx));
+    assert!(view.read_with(cx, |v, _| v.query.is_empty()));
+}
+
+#[gpui::test]
+fn exit_search_clears_waiting_and_active_scopes_without_going_up(cx: &mut TestAppContext) {
+    use crate::explorer::scope::Scope;
+    use gpui::Focusable as _;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\root", vec![dir("here")]);
+    fs.insert_dir(
+        r"C:\root\here",
+        vec![file("report.txt", 5), file("a.jpg", 1)],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\root\here");
+    wait_until(cx, &view, "load", loaded(r"C:\root\here"));
+
+    for keys in [
+        "ctrl-k backspace",
+        "ctrl-k down escape",
+        "ctrl-shift-f down backspace",
+        "ctrl-shift-f alt-down backspace",
+        "ctrl-shift-f a backspace backspace",
+    ] {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        assert!(
+            cx.update(|w, cx| view.read(cx).focus_handle(cx).is_focused(w)),
+            "{keys}"
+        );
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.scope(), Scope::Here, "{keys}");
+            assert!(loaded(r"C:\root\here")(v), "{keys}");
+            assert_eq!(view_names(v), ["a.jpg", "report.txt"], "{keys}");
+        });
+    }
+    cx.simulate_keystrokes("backspace");
+    wait_until(
+        cx,
+        &view,
+        "Backspace in the list goes up",
+        loaded(r"C:\root"),
+    );
+}
+
 /// #388: Ctrl+F from this PC or subfolders with the cursor in the box (and the scope strip open)
 /// returns to this folder; from the list it only focuses the box and the scope stays.
 #[gpui::test]
@@ -884,11 +1028,11 @@ fn search_box_scopes_reach_the_whole_computer(cx: &mut TestAppContext) {
         assert_eq!(v.query, "quarterly");
         assert!(v.search.results.is_none(), "index not enabled yet");
     });
-    // Left goes back, Right forward again; typing goes on into the box, Esc closes the panel.
+    // Shift+Tab returns to the box without ending the search.
     cx.simulate_keystrokes("left");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Subfolders));
-    cx.simulate_keystrokes("right");
-    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("right shift-tab");
+    assert!(in_search_box(cx));
 
     // Enabled: results appear on their own once the index is built (full paths).
     cx.update(|_, cx| GlobalSearch::enable(cx));
@@ -996,7 +1140,7 @@ fn search_panel_keyboard(cx: &mut TestAppContext) {
     cx.simulate_input("memo");
     assert_eq!(view.update(cx, |v, _| v.query.clone()), r#"content:"memo""#);
 
-    // Letters typed in the panel go on into the box; Esc in the panel closes it.
+    // Letters typed in the panel go on into the box; Esc clears both the text and filters.
     cx.simulate_keystrokes("alt-down");
     assert!(state(cx).0);
     cx.simulate_keystrokes("x");
@@ -1006,10 +1150,19 @@ fn search_panel_keyboard(cx: &mut TestAppContext) {
         r#"content:"memo"x"#
     );
     assert!(!state(cx).0);
-    cx.simulate_keystrokes("alt-down escape");
+    cx.simulate_keystrokes("alt-down down enter down down down enter");
+    assert!(view.read_with(cx, |v, _| v.query.contains("type:image")));
+    cx.simulate_keystrokes("enter escape");
+    assert_eq!(state(cx), on(PanelItem::Filter(Facet::Type)));
+    assert!(view.read_with(cx, |v, _| v.any_filter()));
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert!(!state(cx).0);
-    assert!(!panel_shown(cx), "Esc closes the panel");
+    assert!(!panel_shown(cx) && !in_search_box(cx));
+    view.read_with(cx, |v, cx| {
+        assert!(v.query.is_empty() && v.filter_input_for_test().read(cx).text().is_empty());
+        assert!(!v.any_filter());
+        assert_eq!(view_names(v), ["old", "a.jpg", "memo.txt"]);
+    });
 }
 
 /// "This PC" puts the copy the user opens first among same-name results, until the history is
@@ -1297,7 +1450,8 @@ fn tab_passes_the_search_panel_by(cx: &mut TestAppContext) {
     );
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert!(!panel_shown(cx), "Esc closes the panel");
+    assert!(!panel_shown(cx) && !in_search_box(cx));
+    cx.dispatch_action(FocusFilter);
     cx.simulate_keystrokes("alt-down");
     cx.run_until_parked();
     assert_eq!(panel_read(cx), on, "Alt+Down goes into the panel");

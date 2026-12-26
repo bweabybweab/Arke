@@ -609,9 +609,31 @@ impl Workspace {
         // is dispatched, so it also works with the focus outside the workspace's elements.
         let this_window = window.window_handle();
         let weak = cx.entity().downgrade();
+        let mut backspace_from_search = false;
         let menu_keys = cx.intercept_keystrokes(move |event, window, cx| {
             if window.window_handle() != this_window {
                 return;
+            }
+            // Backspace may repeat in the field, but never into a list shortcut after focus moves.
+            let key = event.keystroke.key.as_str();
+            if matches!(key, "backspace" | "escape") {
+                let contexts = &event.context_stack;
+                let in_box = contexts
+                    .iter()
+                    .any(|c| c.contains("FilterBar") || c.contains("PageSearch"));
+                if !window.key_event_is_held() {
+                    if key == "backspace" {
+                        backspace_from_search = in_box
+                            || contexts
+                                .iter()
+                                .any(|c| c.contains("SearchPanel") || c.contains("EmptySearch"));
+                    }
+                } else if (key == "backspace" && backspace_from_search && !in_box)
+                    || (key == "escape" && in_box)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
             }
             // Esc during a drag cancels it; spring-opened folders go back to where they were.
             // Taken here, before the list's or a menu's own Esc binding can take the key.
@@ -631,7 +653,6 @@ impl Workspace {
             // The window may be closing; then there is no menu to close. A menu with the keys
             // keeps its own (#795): the arrows, Enter and Esc walk, run and close it, and a
             // letter or digit runs the row it is the access key of.
-            let key = event.keystroke.key.as_str();
             let mut chars = key.chars();
             let letter =
                 matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphanumeric());

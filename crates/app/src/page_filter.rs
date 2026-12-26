@@ -207,14 +207,21 @@ impl SearchBox {
         cx.notify();
     }
 
-    /// Empties the box (the page hears it as a change).
+    /// Starts a fresh edit even if the last character was already erased.
     pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
-        if self.input.read(cx).text().is_empty() {
-            return;
-        }
+        let changed = !self.input.read(cx).text().is_empty();
         self.input.update(cx, |input, cx| input.set_text("", cx));
-        cx.emit(SearchBoxEvent::Changed);
-        cx.notify();
+        if changed {
+            cx.emit(SearchBoxEvent::Changed);
+            cx.notify();
+        }
+    }
+
+    fn exit_search(&mut self, cx: &mut Context<Self>) {
+        self.clear(cx);
+        cx.emit(SearchBoxEvent::ToList {
+            select_first: false,
+        });
     }
 
     fn on_input(
@@ -227,13 +234,7 @@ impl SearchBox {
         match event {
             InputEvent::Changed => cx.emit(SearchBoxEvent::Changed),
             InputEvent::Confirm => cx.emit(SearchBoxEvent::Confirm),
-            // Esc: the box empties and the keyboard goes back to the list, as in a folder.
-            InputEvent::Cancel => {
-                self.clear(cx);
-                cx.emit(SearchBoxEvent::ToList {
-                    select_first: false,
-                });
-            }
+            InputEvent::Cancel => self.exit_search(cx),
         }
         cx.notify();
     }
@@ -282,10 +283,7 @@ impl SearchBox {
         .into_div()
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
-            this.clear(cx);
-            cx.emit(SearchBoxEvent::ToList {
-                select_first: false,
-            });
+            this.exit_search(cx);
         }))
         .into_any_element()
     }
@@ -322,6 +320,15 @@ impl Render for SearchBox {
             .id("page-search")
             .debug_selector(|| "page-search".to_owned())
             .key_context(CONTEXT)
+            .capture_action(cx.listener(|this, _: &crate::text_input::Backspace, window, cx| {
+                let input = this.input.read(cx);
+                if input.menu_open() {
+                    cx.stop_propagation();
+                } else if input.text().is_empty() && !window.key_event_is_held() {
+                    this.exit_search(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(|_, _: &SearchBoxDown, _, cx| {
                 cx.emit(SearchBoxEvent::ToList { select_first: true });
             }))

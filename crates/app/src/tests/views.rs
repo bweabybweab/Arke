@@ -981,6 +981,28 @@ fn search_in_this_folder_from_the_menu(cx: &mut TestAppContext) {
     });
 }
 
+/// A scope can be changed before its first query, when there is no walk to stop yet.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn exit_search_forgets_a_child_even_before_typing(cx: &mut TestAppContext) {
+    let (view, cx) = setup_tree(cx, tree_fs(), Arc::default());
+    right_click(&view, cx, Some(0));
+    run_command(&view, cx, MenuCommand::SearchInFolder);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.search_in_name()).as_deref(),
+        Some("alpha")
+    );
+    cx.simulate_keystrokes("alt-down left escape ctrl-shift-f");
+    cx.simulate_input("b1");
+    wait_until(cx, &view, "walk finished", |v| {
+        v.search.results.as_ref().is_some_and(|r| !r.searching)
+    });
+    assert_eq!(
+        view.read_with(cx, |v, _| final_hits(v)),
+        [sep(&["beta", "b1.txt"])]
+    );
+}
+
 /// In the plain list, "New folder…" on a folder opens it and renames the new folder there, like
 /// Explorer's new items; Back returns to where it was.
 #[gpui::test]

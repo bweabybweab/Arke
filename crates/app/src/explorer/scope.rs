@@ -13,8 +13,8 @@
 //! Keyboard: Tab passes the panel by, from the box to the window's next stop, as in File
 //! Explorer (#795). Alt+Down, or Enter in the empty box, moves into it on the selected scope;
 //! arrows move inside it ([`PanelItem`], [`step`]), Tab leaves it for the next stop and Shift+Tab
-//! for the box, Enter or Space activates, Delete removes a filter, Esc closes a menu and then the
-//! panel. The scopes are a radio group: Left and Right select. Typing goes on into the box.
+//! for the box, Enter or Space activates, Delete removes a filter, Esc closes an open menu or
+//! exits search. The scopes are a radio group: Left and Right select. Typing goes on into the box.
 //!
 //! "This PC" reuses the subfolder search result list with an empty root and the full path in `rel`,
 //! so open, open location, context menu and preview need no separate code.
@@ -58,7 +58,6 @@ actions!(
         PanelHome,
         PanelEnd,
         PanelActivate,
-        PanelClose,
         PanelNext,
         PanelPrev,
         PanelClear,
@@ -87,11 +86,13 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("end", PanelEnd, panel),
         KeyBinding::new("enter", PanelActivate, panel),
         KeyBinding::new("space", PanelActivate, panel),
-        KeyBinding::new("escape", PanelClose, panel),
+        KeyBinding::new("escape", super::Escape, panel),
         KeyBinding::new("tab", PanelNext, panel),
         KeyBinding::new("shift-tab", PanelPrev, panel),
         KeyBinding::new("delete", PanelClear, panel),
         KeyBinding::new("backspace", PanelClear, panel),
+        // In an empty search, exit instead of removing a facet or going to the parent folder.
+        KeyBinding::new("backspace", super::Escape, Some("EmptySearch")),
     ]);
 }
 
@@ -109,7 +110,7 @@ pub(crate) enum PanelItem {
 }
 
 /// The search panel's own state: the filter menu open in it and its highlighted row, the
-/// keyboard position, where it was drawn, and whether it is open or was dismissed.
+/// keyboard position, where it was drawn, and whether it is open while the box holds text.
 pub(super) struct SearchPanel {
     /// Filter whose menu is open in the panel.
     pub(super) menu: Option<Facet>,
@@ -125,8 +126,6 @@ pub(super) struct SearchPanel {
     pub(super) cursor: PanelItem,
     /// Where the panel and its filter buttons were drawn (to place a filter's menu).
     pub(super) geometry: Rc<RefCell<PanelGeometry>>,
-    /// Esc closed the panel; it stays closed until the box is focused again or Alt+Down.
-    pub(super) dismissed: bool,
     /// The scope strip collapses once typing starts so it doesn't cover the list. Alt+Down or
     /// the scope chip reopens it.
     pub(super) strip_open: bool,
@@ -141,23 +140,15 @@ impl SearchPanel {
             focus,
             cursor: PanelItem::Scope(Scope::Here),
             geometry: Rc::default(),
-            dismissed: false,
             strip_open: false,
         }
     }
 
     /// Opens the panel with the keyboard at `at` and no menu open.
     fn open_at(&mut self, at: PanelItem) {
-        self.dismissed = false;
         self.strip_open = true;
         self.menu = None;
         self.cursor = at;
-    }
-
-    /// Esc: closed until the box is focused again or Alt+Down.
-    const fn dismiss(&mut self) {
-        self.dismissed = true;
-        self.strip_open = false;
     }
 }
 
@@ -398,7 +389,10 @@ impl Explorer {
             return;
         }
         let waited = self.search.waiting.take();
-        if scope != Scope::Here && !self.search.mode && self.nothing_to_search() {
+        if scope == Scope::Here {
+            // Leaving a pending child-folder search won't call Search::end.
+            self.search.within = None;
+        } else if !self.search.mode && self.nothing_to_search() {
             self.search.waiting = Some(scope);
             if waited != Some(scope) {
                 self.refresh_placeholders(&rust_i18n::locale(), cx);
@@ -672,14 +666,13 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Esc: closes the open menu, else the panel (back to the box, which keeps its text).
-    fn panel_close(&mut self, _: &PanelClose, window: &mut Window, cx: &mut Context<Self>) {
+    /// A filter dropdown gets Esc first. Otherwise leave the entire search.
+    fn panel_close(&mut self, _: &super::Escape, window: &mut Window, cx: &mut Context<Self>) {
         if self.panel.menu.take().is_some() {
             cx.notify();
-            return;
+        } else {
+            self.exit_search(window, cx);
         }
-        self.panel.dismiss();
-        self.keep_filter_focus(window, cx);
     }
 
     /// Delete on a filter removes it.
@@ -720,7 +713,12 @@ impl Explorer {
         cx.stop_propagation();
     }
 
-    fn bind_panel_actions<E: InteractiveElement>(el: E, cx: &mut Context<Self>) -> E {
+    fn bind_panel_actions<E: InteractiveElement>(&self, el: E, cx: &mut Context<Self>) -> E {
+        let context = if self.search_box_empty(cx) && self.panel.menu.is_none() {
+            "SearchPanel EmptySearch"
+        } else {
+            PANEL_CONTEXT
+        };
         let mover = |mv: Move| {
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 this.panel_move(mv, window, cx);
@@ -738,7 +736,8 @@ impl Explorer {
             mover(Move::NextRow),
             mover(Move::PrevRow),
         );
-        el.on_action(cx.listener(move |this, _: &PanelUp, w, cx| up(this, w, cx)))
+        el.key_context(context)
+            .on_action(cx.listener(move |this, _: &PanelUp, w, cx| up(this, w, cx)))
             .on_action(cx.listener(move |this, _: &PanelDown, w, cx| down(this, w, cx)))
             .on_action(cx.listener(move |this, _: &PanelLeft, w, cx| left(this, w, cx)))
             .on_action(cx.listener(move |this, _: &PanelRight, w, cx| right(this, w, cx)))
@@ -747,7 +746,7 @@ impl Explorer {
             .on_action(cx.listener(move |this, _: &PanelNext, w, cx| next(this, w, cx)))
             .on_action(cx.listener(move |this, _: &PanelPrev, w, cx| prev(this, w, cx)))
             .on_action(cx.listener(Self::panel_activate))
-            .on_action(cx.listener(Self::panel_close))
+            .on_action(crate::press_guard::once(cx.listener(Self::panel_close)))
             .on_action(cx.listener(Self::panel_clear))
             .on_key_down(cx.listener(Self::panel_key_down))
     }
@@ -1347,7 +1346,6 @@ impl Explorer {
                     // Don't let the box's click select all text again.
                     cx.stop_propagation();
                     this.panel.strip_open = !this.panel.strip_open;
-                    this.panel.dismissed = false;
                     this.keep_filter_focus(window, cx);
                 }))
                 .into_any_element(),
@@ -1513,7 +1511,6 @@ impl Explorer {
             ));
         let panel = div()
             .id("search-panel")
-            .key_context(PANEL_CONTEXT)
             .track_focus(&self.panel.focus)
             .a11y(gpui::Role::Group, t!("search.panel"))
             .relative()
@@ -1556,7 +1553,7 @@ impl Explorer {
             .child(footer)
             // Last, so it covers what is below its button.
             .children(self.render_filter_menu(keyboard, cx));
-        let panel = Self::bind_panel_actions(panel, cx);
+        let panel = self.bind_panel_actions(panel, cx);
         float_under_box(
             box_width,
             crate::motion::appear(panel, "search-panel-appear", 0., -crate::motion::NUDGE),

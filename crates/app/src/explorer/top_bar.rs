@@ -21,8 +21,8 @@
 //! each pane's path box, as Files' Omnibar. The box shows the path with a magnifier at its end;
 //! the magnifier or Ctrl+F turns the same box, at the same width, into the search box, with the
 //! scope chip at its start and a × at its end that clears the search and brings the path back.
-//! While it holds a query it stays the search; Esc in the empty box or Ctrl+L goes back to the
-//! path. Each pane of a split has its own.
+//! Esc clears the search and restores the path. Ctrl+L edits the path without clearing the
+//! search. Each pane of a split has its own.
 //!
 //! Pane row (the first row of each pane's paper): Up, the path bar, the folder's or the
 //! selection's buttons, and the view buttons. What the pane is filtered or searched for shows in
@@ -845,17 +845,9 @@ impl Explorer {
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
             // Not a click on the box, which would focus it again.
             cx.stop_propagation();
-            this.close_path_search(window, cx);
+            this.exit_search(window, cx);
         }))
         .into_any_element()
-    }
-
-    /// Clears the search in the path box and shows the path again; the keyboard goes to the
-    /// list.
-    pub(super) fn close_path_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reset_filter(cx);
-        window.focus(&self.list_focus, cx);
-        cx.notify();
     }
 
     // ───────────────────────── The search box holding a query ─────────────────────────
@@ -981,7 +973,6 @@ impl Explorer {
         let text = self.filter_input.read(cx).text().to_owned();
         let left = self.top_row.summary_text.get().left();
         let offset = text_offset(&text, at.x - left, theme::fs_14(), window);
-        self.panel.dismissed = false;
         self.filter_input.update(cx, |input, cx| {
             input.select_range(offset..offset, cx);
             if menu {

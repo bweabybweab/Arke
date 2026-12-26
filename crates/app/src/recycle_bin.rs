@@ -1804,18 +1804,18 @@ impl RecycleBin {
         cx.notify();
     }
 
-    /// Esc unwinds one level at a time (dialog -> menu or Sort flyout -> selection -> filter ->
-    /// leave the page).
+    /// Esc closes a dialog or flyout first, then clears the filtered selection and search.
     fn close(&mut self, cx: &mut Context<Self>) {
         if self.ask.is_some() {
             self.dismiss_ask(cx);
         } else if self.menu.take().is_some() || self.close_sort(cx) {
             cx.notify();
+        } else if self.filter.is_active() {
+            self.selected.clear();
+            self.search.update(cx, SearchBox::clear);
         } else if !self.selected.is_empty() {
             self.selected.clear();
             cx.notify();
-        } else if self.filter.is_active() {
-            self.search.update(cx, SearchBox::clear);
         } else {
             cx.emit(RecycleEvent::Close);
         }
@@ -2359,7 +2359,8 @@ impl RecycleBin {
         page: gpui::Stateful<gpui::Div>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        page.on_action(cx.listener(|this, _: &RecycleClose, _, cx| this.close(cx)))
+        let close = cx.listener(|this, _: &RecycleClose, _, cx| this.close(cx));
+        page.on_action(crate::press_guard::once(close))
             .on_action(cx.listener(|this, _: &RecycleSelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(|this, _: &RecyclePurge, _, cx| this.ask_purge_chosen(cx)))
             .on_action(cx.listener(|this, _: &RecycleCut, _, cx| this.cut_chosen(cx)))

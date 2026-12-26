@@ -689,6 +689,8 @@ impl Explorer {
     fn render_list_appearing(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         const FLOOR: f32 = 0.4;
         let list = div()
+            // The empty search's Backspace binding must outrank even a remapped list command.
+            .key_context("FileList")
             .flex()
             .flex_col()
             .flex_1()
