@@ -11,17 +11,16 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
-use crate::global_search::{CancelOnDrop, GlobalSearch, LocalSearch};
 use gpui::{
     AnyElement, App, Context, Entity, Focusable as _, Subscription, Task, Window, div, prelude::*,
 };
-use rust_i18n::t;
-use std::sync::atomic::AtomicBool;
 
 use super::SettingsPanel;
 use super::rows::{card, command_field, set};
 use crate::assets::Icon;
+use crate::global_search::{CancelOnDrop, GlobalSearch, LocalSearch};
 use crate::settings::{Settings, SettingsStore};
 use crate::text_input::{InputEvent, TextInput};
 
@@ -166,21 +165,13 @@ impl SettingsPanel {
         let cancel = CancelOnDrop(Arc::default());
         let flag = Arc::clone(&cancel.0);
         let settings = SettingsStore::global(cx).read(cx).settings.clone();
-        let (tx, rx) = flume::bounded(1);
-        crate::explorer::spawn_thread("find-to-exclude", move || {
+        let found = crate::ask::on_thread("find-to-exclude", move || {
             let typed = shell.expand_env(&typed);
-            // Ignored: more was typed, and nobody waits for this answer.
-            let _ = tx.send(find(
-                &typed,
-                fs.as_ref(),
-                index.as_deref(),
-                &settings,
-                &flag,
-            ));
+            find(&typed, fs.as_ref(), index.as_deref(), &settings, &flag)
         });
         self.exclude_box.lookup = Some(cx.spawn(async move |this, cx| {
             let _cancel = cancel;
-            let Ok(found) = rx.recv_async().await else {
+            let Some(found) = found.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {

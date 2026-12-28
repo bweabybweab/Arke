@@ -7,13 +7,14 @@
 //! A box appears beside the icon or replaces just the hovered or selected icon in Details and List.
 //! Clicking it toggles that item (like Ctrl+click) and never opens or starts a drag.
 //! Details view has a select-all box in the header (all, some, none); grid view puts it top-left.
+//! A folder, search results and the Recycle Bin have them alike ([`CheckList`]).
 
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, SharedString, Window, div, prelude::*, px,
-    svg,
+    AnyElement, Context, Div, MouseButton, MouseDownEvent, Pixels, SharedString, Stateful, Window,
+    div, prelude::*, px, svg,
 };
 
-use super::{Explorer, ViewMode};
+use super::{Explorer, TypedList, ViewMode, layout};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::theme;
@@ -65,12 +66,157 @@ pub(crate) fn check_box(state: Check, visible: bool) -> gpui::Div {
         })
 }
 
-impl Explorer {
-    /// Group name for the row (or cell) so the box shows on hover.
-    pub(super) fn check_group(ix: usize) -> SharedString {
-        SharedString::from(format!("item-{ix}"))
+/// The name of the group a row or tile makes, so its box and wash show while the pointer is on it.
+pub(crate) fn item_group(ix: usize) -> SharedString {
+    SharedString::from(format!("item-{ix}"))
+}
+
+/// The press target and the smaller box drawn inside it, beside or in place of an icon.
+fn item_check<L: TypedList>(
+    ix: usize,
+    selected: bool,
+    visible: bool,
+    check: impl Fn(&mut L, &mut Context<L>) + 'static,
+    cx: &mut Context<L>,
+) -> (Stateful<Div>, Div) {
+    let state = if selected { Check::On } else { Check::Off };
+    let mark = check_box(state, visible).debug_selector(move || format!("item-check-{ix}"));
+    let target = div()
+        .id(("item-check", ix))
+        .a11y(gpui::Role::CheckBox, t!("a11y.select_item"))
+        .aria_toggled(crate::a11y::toggled(selected))
+        .flex_none()
+        .cursor_pointer()
+        // Handle it here so the row never sees it: no select-only, no drag, no open on double click.
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _: &MouseDownEvent, window: &mut Window, cx| {
+                cx.stop_propagation();
+                window.focus(this.keyboard(), cx);
+                check(this, cx);
+            }),
+        );
+    (target, mark)
+}
+
+/// A list whose items can be picked with check boxes.
+pub(crate) trait CheckList: TypedList {
+    /// Whether anything is selected: the boxes of the other items show then.
+    fn any_checked(&self) -> bool;
+
+    /// How many items are selected, and how many there are.
+    fn checked(&self) -> (usize, usize);
+
+    /// Selects every item, or none.
+    fn check_all(&mut self, all: bool, cx: &mut Context<Self>);
+
+    /// The box of the item drawn as `ix`, which `check` selects or takes out of the selection.
+    /// Always visible while something is selected, otherwise only on hover. [`in_row`] or
+    /// [`on_tile`] puts it in its place, with more room around it to press than the box takes.
+    fn item_checkbox(
+        &self,
+        ix: usize,
+        selected: bool,
+        check: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (target, mark) = item_check(ix, selected, self.any_checked(), check, cx);
+        target.child(mark.group_hover(item_group(ix), gpui::Styled::visible))
     }
 
+    /// Header select-all: clears when everything is selected, otherwise selects all.
+    fn header_checkbox(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (chosen, total) = self.checked();
+        let state = match chosen {
+            0 => Check::Off,
+            n if n >= total && total > 0 => Check::On,
+            _ => Check::Some,
+        };
+        div()
+            .id("header-check")
+            .debug_selector(|| "header-check".to_owned())
+            .a11y(gpui::Role::CheckBox, t!("checks.select_all"))
+            .aria_toggled(match state {
+                Check::Off => gpui::Toggled::False,
+                Check::On => gpui::Toggled::True,
+                Check::Some => gpui::Toggled::Mixed,
+            })
+            .flex_none()
+            .cursor_pointer()
+            .child(check_box(state, true))
+            .tooltip(crate::workspace::tooltip(t!("checks.select_all")))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window: &mut Window, cx| {
+                    cx.stop_propagation();
+                    window.focus(this.keyboard(), cx);
+                    this.check_all(state != Check::On, cx);
+                }),
+            )
+            .into_any_element()
+    }
+}
+
+/// An item's box, the first thing in its row, which takes presses over the row's whole height, from
+/// the row's start to half way to what comes after it (#2739). The box stays where it is.
+pub(crate) fn in_row(check: Stateful<Div>) -> Stateful<Div> {
+    press_room(check, layout::row_pad_l(), layout::col_gap() / 2.)
+}
+
+/// `el`, in the middle of a full-height row, taking presses over the row's height and `left` and
+/// `right` of it. What it holds, and what is beside it, stays where it is.
+pub(super) fn press_room(el: Stateful<Div>, left: Pixels, right: Pixels) -> Stateful<Div> {
+    el.h_full()
+        .flex()
+        .items_center()
+        .pl(left)
+        .ml(-left)
+        .pr(right)
+        .mr(-right)
+}
+
+/// An item's box in its tile's top-left corner, which takes presses up to that corner.
+pub(crate) fn on_tile(check: Stateful<Div>) -> Stateful<Div> {
+    check.absolute().top_0().left_0().p(theme::s_6())
+}
+
+impl CheckList for Explorer {
+    fn any_checked(&self) -> bool {
+        if self.search.mode {
+            self.search_picked_some()
+        } else {
+            !self.selection.is_empty()
+        }
+    }
+
+    fn checked(&self) -> (usize, usize) {
+        if self.search.mode {
+            let hits = self.search.results.as_ref().map_or(0, |r| r.hits.len());
+            (self.search_selected_count(), hits)
+        } else {
+            (self.selection.len(), self.view().map_or(0, |v| v.len()))
+        }
+    }
+
+    fn check_all(&mut self, all: bool, cx: &mut Context<Self>) {
+        self.activate_on_press(cx);
+        if self.search.mode {
+            self.search_check_all(all);
+            cx.notify();
+        } else if let Some(view) = self.view() {
+            if all {
+                self.selection.select_all(&view);
+                self.drop_hidden_selection();
+            } else {
+                self.selection.clear();
+                self.cursor = None;
+            }
+            cx.notify();
+        }
+    }
+}
+
+impl Explorer {
     pub(super) fn checks_on_icons(&self) -> bool {
         self.display.show_checkboxes
             && self.display.checkboxes_on_icons
@@ -82,67 +228,72 @@ impl Explorer {
         self.display.show_checkboxes && !self.checks_on_icons()
     }
 
-    /// In the icon slot only this item's selection matters. Other views share the row's hover.
-    pub(super) fn item_checkbox(
+    /// Only this icon's hover or selection replaces it with a check, never another item's.
+    pub(super) fn check_on_icon(
         &self,
         ix: usize,
         selected: bool,
         icon: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let on_icon = self.checks_on_icons();
-        let state = if selected { Check::On } else { Check::Off };
-        let picking = !on_icon
-            && if self.search.mode {
-                self.search_picked_some()
-            } else {
-                !self.selection.is_empty()
-            };
-        let check = check_box(state, picking).debug_selector(move || format!("item-check-{ix}"));
-        div()
-            .id(("item-check", ix))
-            .a11y(gpui::Role::CheckBox, rust_i18n::t!("a11y.select_item"))
-            .aria_toggled(crate::a11y::toggled(selected))
-            .flex_none()
-            .cursor_pointer()
-            .map(|d| {
-                if !on_icon {
-                    return d.p(px(2.)).m(px(-2.)).child(
-                        check.group_hover(Self::check_group(ix), gpui::Styled::visible),
-                    );
-                }
-                let slot = d.relative().size(theme::icon());
+        let check = move |this: &mut Self, cx: &mut Context<Self>| this.toggle_checked(ix, cx);
+        let (target, mark) = item_check(ix, selected, false, check, cx);
+        // The tree chevron takes presses right up to the icon's left edge.
+        let target = if self.tree_active() {
+            press_room(target, px(0.), layout::col_gap() / 2.)
+        } else {
+            in_row(target)
+        };
+        target
+            .map(|target| {
                 let Some(icon) = icon else {
-                    return slot.child(check);
+                    return target.child(mark);
                 };
-                slot.group("selection-icon")
-                    .child(div().size_full().group_hover("selection-icon", gpui::Styled::invisible).child(icon))
-                    .child(check.absolute().top_0().left_0().group_hover("selection-icon", gpui::Styled::visible))
+                target.group("selection-icon").child(
+                    div()
+                        .relative()
+                        .size(theme::icon())
+                        .child(
+                            div()
+                                .size_full()
+                                .group_hover("selection-icon", gpui::Styled::invisible)
+                                .child(icon),
+                        )
+                        .child(
+                            mark.absolute()
+                                .top_0()
+                                .left_0()
+                                .group_hover("selection-icon", gpui::Styled::visible),
+                        ),
+                )
             })
-            .when(on_icon && crate::prefs::point_to_select(), |d| {
+            .when(crate::prefs::point_to_select(), |d| {
                 d.on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
                     if event.pressed_button.is_none() {
-                        this.press.hover_pick = None;
+                        this.press.hover_pick.clear();
                         cx.stop_propagation();
                     }
                 }))
             })
-            // Handle it here so the row never sees it: no select-only, no drag, no open on double
-            // click.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    this.take_list_press(window, cx);
-                    if on_icon {
-                        this.press.hover_pick = None;
-                    }
-                    this.toggle_checked(ix, cx);
-                }),
-            )
             .into_any_element()
     }
 
+    /// The box of the item at `ix`, when check boxes are on.
+    pub(super) fn check_of(
+        &self,
+        ix: usize,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        self.display.show_checkboxes.then(|| {
+            let check = move |this: &mut Self, cx: &mut Context<Self>| this.toggle_checked(ix, cx);
+            self.item_checkbox(ix, selected, check, cx)
+        })
+    }
+
     fn toggle_checked(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.activate_on_press(cx);
+        self.press.hover_pick.clear();
         if self.search.mode {
             self.search_check(ix);
             cx.notify();
@@ -152,55 +303,5 @@ impl Explorer {
             self.press.on_release = None;
             cx.notify();
         }
-    }
-
-    /// Header select-all: clears when everything is selected, otherwise selects all.
-    pub(super) fn header_checkbox(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (total, chosen) = if self.search.mode {
-            let hits = self.search.results.as_ref().map_or(0, |r| r.hits.len());
-            (hits, self.search_selected_count())
-        } else {
-            (self.view().map_or(0, |v| v.len()), self.selection.len())
-        };
-        let state = match chosen {
-            0 => Check::Off,
-            n if n >= total && total > 0 => Check::On,
-            _ => Check::Some,
-        };
-        div()
-            .id("header-check")
-            .debug_selector(|| "header-check".to_owned())
-            .a11y(gpui::Role::CheckBox, rust_i18n::t!("checks.select_all"))
-            .aria_toggled(match state {
-                Check::Off => gpui::Toggled::False,
-                Check::On => gpui::Toggled::True,
-                Check::Some => gpui::Toggled::Mixed,
-            })
-            .flex_none()
-            .cursor_pointer()
-            .child(check_box(state, true))
-            .tooltip(crate::workspace::tooltip(rust_i18n::t!(
-                "checks.select_all"
-            )))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window: &mut Window, cx| {
-                    this.take_list_press(window, cx);
-                    if this.search.mode {
-                        this.search_check_all(state != Check::On);
-                        cx.notify();
-                    } else if let Some(view) = this.view() {
-                        if state == Check::On {
-                            this.selection.clear();
-                            this.cursor = None;
-                        } else {
-                            this.selection.select_all(&view);
-                            this.drop_hidden_selection();
-                        }
-                        cx.notify();
-                    }
-                }),
-            )
-            .into_any_element()
     }
 }
