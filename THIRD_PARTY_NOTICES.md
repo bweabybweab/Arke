@@ -93,6 +93,12 @@ Arke contains no RAR decoder. RAR, `.tar.xz`, `.tar.bz2` and `.tar.zst` are read
 libarchive that ships with Windows (`System32\archiveint.dll`, or `System32\tar.exe` on older
 versions), loaded or run at run time as part of the operating system.
 
+## Microsoft.Windows.Console.ConPTY (MIT)
+
+Windows terminal tabs and panes use Microsoft's `conpty.dll` and `OpenConsole.exe` from
+https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.261218001.
+Copyright (c) Microsoft Corporation. The MIT license text below applies to these files too.
+
 ## Files app (MIT): design reference and translations
 
 The folder handler registration (`Folder\shell\open` / `explore` with an empty `DelegateExecute`, the

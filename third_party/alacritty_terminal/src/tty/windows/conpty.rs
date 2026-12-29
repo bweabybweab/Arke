@@ -7,9 +7,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::{mem, ptr};
 
 use windows_sys::Win32::Foundation::FALSE;
-use windows_sys::Win32::System::Console::{
-    COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole,
-};
+use windows_sys::Win32::System::Console::{COORD, HPCON};
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CloseThreadpoolWork, CreateProcessW, CreateThreadpoolWork,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList,
@@ -24,6 +22,8 @@ use crate::tty::windows::blocking::{UnblockedReader, UnblockedWriter};
 use crate::tty::windows::child::ChildExitWatcher;
 use crate::tty::windows::{Pty, ReadPipe, cmdline, win32_string};
 
+mod runtime;
+
 const PIPE_CAPACITY: usize = crate::event_loop::READ_BUFFER_SIZE;
 
 /// The output reader must outlive the console, including on a failed launch.
@@ -35,7 +35,7 @@ pub struct Conpty {
 
 unsafe extern "system" fn close_console(_: PTP_CALLBACK_INSTANCE, ctx: *mut c_void, _: PTP_WORK) {
     // The callback owns the HPCON from the moment start_close submits it.
-    unsafe { ClosePseudoConsole(ctx as HPCON) };
+    unsafe { (runtime::api().close)(ctx as HPCON) };
 }
 
 impl Conpty {
@@ -68,7 +68,8 @@ impl Drop for AttributeList {
     }
 }
 
-pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
+pub fn new(config: &Options, window_size: WindowSize, cache: &std::path::Path) -> Result<Pty> {
+    let api = runtime::load(cache)?;
     // Use the system default pipe size. Neither parent copy of a console endpoint may
     // survive launch, or ReadFile/WriteFile cannot see the peer disconnect.
     let (conout, conout_pty_handle) = miow::pipe::anonymous(0)?;
@@ -76,11 +77,11 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
     let conin = UnblockedWriter::new(conin, PIPE_CAPACITY)?;
     let mut handle: HPCON = 0;
     let result = unsafe {
-        CreatePseudoConsole(
+        (api.create)(
             window_size.into(),
             conin_pty_handle.as_raw_handle(),
             conout_pty_handle.as_raw_handle(),
-            0,
+            runtime::GLYPH_WIDTH_WCSWIDTH,
             &mut handle,
         )
     };
@@ -96,12 +97,12 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
     if close_work == 0 {
         let error = Error::last_os_error();
         drop(conout);
-        unsafe { ClosePseudoConsole(handle) };
+        unsafe { (api.close)(handle) };
         return Err(error);
     }
     let conout = UnblockedReader::new(conout, PIPE_CAPACITY).inspect_err(|_| unsafe {
         CloseThreadpoolWork(close_work);
-        ClosePseudoConsole(handle);
+        (api.close)(handle);
     })?;
     let backend = Conpty { handle, close_work, conout };
     // Drop these before the backend on every error path as well as on success.
@@ -243,7 +244,7 @@ fn add_windows_env_key_value_to_block(block: &mut Vec<u16>, key: &OsStr, value: 
 impl OnResize for Conpty {
     fn on_resize(&mut self, window_size: WindowSize) {
         if self.handle != 0 {
-            let result = unsafe { ResizePseudoConsole(self.handle, window_size.into()) };
+            let result = unsafe { (runtime::api().resize)(self.handle, window_size.into()) };
             if result < 0 {
                 // OnResize has no result; surface the error through the IO loop.
                 self.conout.fail(Error::from_raw_os_error(result));

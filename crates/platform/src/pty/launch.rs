@@ -50,6 +50,12 @@ pub(super) fn options(dir: &Path, shell: Option<&Path>) -> io::Result<(PathBuf, 
     Ok((path, options))
 }
 
+#[cfg(windows)]
+pub(super) fn windows_pty(options: &tty::Options, size: super::WindowSize) -> io::Result<tty::Pty> {
+    let cache = crate::paths::local_dir().ok_or(io::ErrorKind::NotFound)?;
+    tty::new(options, size, &cache)
+}
+
 fn default_shell() -> Option<(PathBuf, String)> {
     #[cfg(windows)]
     let var = "ComSpec";

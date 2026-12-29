@@ -441,6 +441,23 @@ fn run_dispatches_allowed_commands_and_refuses_the_others(cx: &mut TestAppContex
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+#[gpui::test]
+fn go_to_folder_opens_the_picker_without_launching_a_terminal(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    let (_, action) = answer(r#"{"v":1,"cmd":"run","id":"go_to_folder"}"#);
+    let Some(Action::Run { id, .. }) = action else {
+        panic!("go_to_folder remains available");
+    };
+    let command = crate::commands::find(id).unwrap();
+    ws.update_in(cx, |ws, window, cx| ws.api_run(command, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |ws, _| {
+        assert!(ws.palette.open.is_some());
+        assert_eq!(ws.tab_views().count(), 1);
+    });
+}
+
 #[gpui::test]
 fn commands_lists_what_run_takes(cx: &mut TestAppContext) {
     let (_ws, _cx) = start(cx);

@@ -30,8 +30,8 @@ pub struct Pty {
     child_watcher: ChildExitWatcher,
 }
 
-pub fn new(config: &Options, window_size: WindowSize, _window_id: u64) -> Result<Pty> {
-    conpty::new(config, window_size)
+pub fn new(config: &Options, window_size: WindowSize, cache: &std::path::Path) -> Result<Pty> {
+    conpty::new(config, window_size, cache)
 }
 
 impl Pty {

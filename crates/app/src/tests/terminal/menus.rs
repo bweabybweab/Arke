@@ -6,6 +6,67 @@ use super::*;
 use MenuCommand as C;
 
 #[gpui::test]
+fn terminal_is_an_explicit_choice_in_the_new_tab_picker(cx: &mut TestAppContext) {
+    use crate::settings::TabLayout;
+
+    let root = tempfile::tempdir().unwrap();
+    let here = root.path();
+    let remote = "sftp://user@host/docs";
+    let fs = FakeFs::new();
+    fs.insert_dir(here, vec![dir("child")]);
+    fs.insert_dir(remote, vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), here.to_str().unwrap());
+    cx.simulate_resize(size(px(1550.), px(800.)));
+    let source = ws.read_with(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &source, "source", loaded(here.to_str().unwrap()));
+    kit::change_and_settle(cx, |s| {
+        s.tab_layout = TabLayout::Horizontal;
+    });
+    let launched = |cx: &mut VisualTestContext, count, dir: &Path| {
+        kit::draw_until(cx, "new terminal tab", |_| {
+            shell.terminal_peers.lock().len() == count
+        });
+        kit::settle(cx);
+        assert_eq!(shell.terminal_starts.lock().last().unwrap().0, dir);
+    };
+    let rows = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |ws, cx| {
+            ws.palette.open.as_ref().unwrap().0.read(cx).row_labels()
+        })
+    };
+    let title = t!("cmd.open_terminal_tab").into_owned();
+    let plus = kit::bounds(cx, "strip-new-tab").center();
+    kit::click_at(cx, plus);
+    assert_eq!(rows(cx)[1], title);
+    assert!(shell.terminal_starts.lock().is_empty());
+    cx.simulate_keystrokes("enter");
+    kit::settle(cx);
+    assert_eq!(tabs_read(cx).len(), 2);
+    assert!(shell.terminal_starts.lock().is_empty());
+    activate(&ws, cx, 0);
+    cx.simulate_keystrokes("ctrl-t down enter");
+    launched(cx, 1, here);
+    let first = ws.read_with(cx, |ws, _| ws.active_view().clone());
+    let plus = kit::bounds(cx, "strip-new-tab").center();
+    kit::click_at(cx, plus);
+    assert_eq!(rows(cx)[1], title);
+    assert_eq!(shell.terminal_starts.lock().len(), 1);
+    press_as(cx, "ListBoxOption", &title);
+    launched(cx, 2, here);
+    assert_ne!(ws.read_with(cx, |ws, _| ws.active_view().clone()), first);
+    assert_eq!(tabs_read(cx).len(), 4);
+
+    activate(&ws, cx, 0);
+    source.update(cx, |v, cx| v.navigate(remote.into(), NavKind::New, cx));
+    wait_until(cx, &source, "remote folder", loaded(remote));
+    cx.simulate_keystrokes("ctrl-t");
+    assert!(!rows(cx).contains(&title));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(shell.terminal_starts.lock().len(), 2);
+}
+
+#[gpui::test]
 fn terminal_menu_uses_the_captured_folder_or_the_background(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let here = root.path();

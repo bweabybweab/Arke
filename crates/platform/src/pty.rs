@@ -14,8 +14,6 @@ use alacritty_terminal::event_loop::{EventLoop, EventLoopSendError, EventLoopSen
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config, Osc52, Term};
-#[cfg(windows)]
-use alacritty_terminal::tty;
 use parking_lot::Mutex;
 
 mod launch;
@@ -70,7 +68,7 @@ pub fn start(dir: &Path, shell: Option<&Path>, size: WindowSize) -> io::Result<S
     let (program, options) = launch::options(dir, shell)?;
     let session = Session::new(program, size.0);
     #[cfg(windows)]
-    let pty = tty::new(&options, size.0, 0)?;
+    let pty = launch::windows_pty(&options, size.0)?;
     #[cfg(target_os = "linux")]
     let pty = launch::linux_pty(&options, size.0)?;
     let state = Arc::clone(&session.state);

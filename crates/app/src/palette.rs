@@ -53,6 +53,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     Path(PathBuf),
+    #[cfg(any(windows, target_os = "linux"))]
+    Terminal(PathBuf),
     /// Open a web page in the browser
     WebPage(String),
     /// Switch to an open tab
@@ -118,6 +120,8 @@ struct Row {
 pub(crate) struct LocationPalette {
     input: Entity<TextInput>,
     current: PathBuf,
+    #[cfg(any(windows, target_os = "linux"))]
+    terminal_dir: Option<PathBuf>,
     candidates: Vec<Candidate>,
     commands: Vec<Command>,
     /// The text starts with ">": rows are commands.
@@ -131,6 +135,7 @@ pub(crate) struct LocationPalette {
 impl LocationPalette {
     pub(crate) fn new(
         current: PathBuf,
+        #[cfg(any(windows, target_os = "linux"))] terminal_dir: Option<PathBuf>,
         candidates: Vec<Candidate>,
         commands: Vec<Command>,
         shell: Arc<dyn Shell>,
@@ -149,6 +154,8 @@ impl LocationPalette {
         let mut this = Self {
             input,
             current,
+            #[cfg(any(windows, target_os = "linux"))]
+            terminal_dir,
             candidates,
             commands,
             command_mode: false,
@@ -230,6 +237,19 @@ impl LocationPalette {
                 highlights: Vec::new(),
                 shortcut: None,
             });
+            #[cfg(any(windows, target_os = "linux"))]
+            if let Some(dir) = &self.terminal_dir {
+                rows.push(Row {
+                    candidate: Candidate {
+                        label: t!("cmd.open_terminal_tab").into_owned(),
+                        icon: Some(Icon::Terminal),
+                        target: Target::Terminal(dir.clone()),
+                        source: Source::Command,
+                    },
+                    highlights: Vec::new(),
+                    shortcut: None,
+                });
+            }
         } else if let Some(page) = crate::settings::SettingsStore::global(cx)
             .read(cx)
             .settings

@@ -14,7 +14,7 @@ fn terminal_conpty_exit_before_poll_registration() {
     let dir = tempfile::tempdir().unwrap();
     let hostname = system_shell().with_file_name("hostname.exe");
     let (program, options) = launch::options(dir.path(), Some(&hostname)).unwrap();
-    let pty = tty::new(&options, SIZE, 0).unwrap();
+    let pty = launch::windows_pty(&options, SIZE).unwrap();
     let handle = HANDLE(pty.child_watcher().raw_handle());
     // SAFETY: pty owns this process handle for the duration of the wait.
     let result = unsafe { WaitForSingleObject(handle, u32::try_from(LIMIT.as_millis()).unwrap()) };
@@ -36,6 +36,41 @@ fn terminal_conpty_exit_before_poll_registration() {
     assert!(joined.recv_timeout(LIMIT).unwrap());
     assert_eq!(session.state.exit.get(), Some(&Some(0)));
     assert!(!screen(&session).trim().is_empty());
+}
+
+#[test]
+fn terminal_conpty_replaces_full_width_autocomplete_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let size = WindowSize {
+        num_cols: 68,
+        ..SIZE
+    };
+    // A prompt redraws above a full line that ends with a supplementary Nerd Font icon.
+    // Windows 10's console can wrap that icon onto another line despite DECAWM being off.
+    let mut output = String::from("\x1b[2J\x1b[H");
+    let row = "x".repeat(67);
+    for input in ["/a", "/ad", "/re"] {
+        output.push_str(&format!(
+            "\x1b[?2026h\x1b[?7l\r\x1b[2K{input}\x1b[B\r{row}\u{f0257}\x1b[A\x1b[?7h\x1b[?2026l"
+        ));
+    }
+    fs::write(dir.path().join("redraw.txt"), output).unwrap();
+    let session = start(dir.path(), Some(&system_shell()), size).unwrap();
+    session
+        .input(
+            concat!(
+                "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -Command ",
+                "\"[Console]::OutputEncoding=[Text.Encoding]::UTF8;",
+                "[Console]::Write([IO.File]::ReadAllText('redraw.txt'))\" & exit 0\r"
+            )
+            .as_bytes()
+            .to_vec(),
+        )
+        .unwrap();
+    wait_for(&session, || session.status() != Status::Running);
+    let text = screen(&session);
+    assert!(text.contains("/re") && !text.contains("/a"), "{text:?}");
+    assert!(text.contains('\u{f0257}'), "{text:?}");
 }
 
 #[test]
@@ -104,7 +139,7 @@ fn terminal_conpty_releases_handles_on_exit_and_launch_failure() {
     // Fail in CreateProcessW, after the pipes and console have been created.
     missing.working_directory = Some(dir.path().join("missing"));
     let cycle = || {
-        assert!(tty::new(&missing, SIZE, 0).is_err());
+        assert!(launch::windows_pty(&missing, SIZE).is_err());
         let session = start(dir.path(), Some(&hostname), SIZE).unwrap();
         wait_for(&session, || session.status() != Status::Running);
         assert_eq!(session.status(), Status::Exited(Some(0)));

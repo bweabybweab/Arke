@@ -56,8 +56,7 @@ fn hint_ids(
 }
 
 impl Workspace {
-    /// Ctrl+T and the New tab buttons: the "Go to folder" box, or straight to a new tab with Home
-    /// or on the current or a chosen folder, as set in settings (#90, #781).
+    /// Ctrl+T and the New tab buttons follow the user's New tab setting (#90, #781).
     pub(super) fn open_palette(
         &mut self,
         _: &OpenPalette,
@@ -65,10 +64,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let settings = &SettingsStore::global(cx).read(cx).settings;
-        match (settings.new_tab, settings.new_tab_folder.clone()) {
+        match (settings.new_tab, settings.new_tab_folder.as_ref()) {
             (NewTabAction::Folder, Some(folder)) => {
                 let at = self.end_of_tabs();
-                self.open_tab(folder, at, true, window, cx);
+                self.open_tab(folder.clone(), at, true, window, cx);
             }
             // Settings chooses it only along with its folder; a file edited by hand may not say.
             (NewTabAction::GoToFolder | NewTabAction::Folder, _) => {
@@ -195,9 +194,23 @@ impl Workspace {
                 shortcut: crate::commands::shown_key(c, &settings.shortcuts, cx),
             })
             .collect();
+        #[cfg(any(windows, target_os = "linux"))]
+        let terminal_dir = self
+            .terminal_of(self.active_view().entity_id())
+            .map(|page| page.dir.as_path())
+            .or_else(|| self.terminal_target(cx))
+            .map(Path::to_owned);
         let palette = cx.new(|cx| {
-            let mut palette =
-                LocationPalette::new(current, candidates, command_rows, shell, window, cx);
+            let mut palette = LocationPalette::new(
+                current,
+                #[cfg(any(windows, target_os = "linux"))]
+                terminal_dir,
+                candidates,
+                command_rows,
+                shell,
+                window,
+                cx,
+            );
             if commands {
                 palette.enter_commands(cx);
             }
@@ -316,6 +329,11 @@ impl Workspace {
                 None => return,
             },
             Target::Path(path) => path.clone(),
+            #[cfg(any(windows, target_os = "linux"))]
+            Target::Terminal(dir) => {
+                self.open_terminal_here(dir.clone(), *split, window, cx);
+                return;
+            }
             Target::WebPage(url) => {
                 super::update_page::open_url(url, cx);
                 return;

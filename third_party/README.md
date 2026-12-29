@@ -1011,8 +1011,12 @@ except for:
 Alacritty's terminal library (Apache-2.0), used without default features. Arke closes individual
 terminals while the rest of the application stays open:
 
-- The Windows backend uses the system ConPTY API, closes the console while draining output, owns
-  the pipe, process and wait handles, and delivers exits that predate poll registration.
+- The Windows backend uses Microsoft.Windows.Console.ConPTY 1.25.261218001 (MIT) for VT
+  passthrough on Windows 10 as well as 11. `conpty/<arch>/` contains the signed `conpty.dll`
+  (`runtimes/win-<arch>/native/`) and `OpenConsole.exe` (`build/native/runtimes/<arch>/`)
+  from the NuGet package, SHA-256 `86e2d70f26646b6d717471d31d3c66651de9c2d96fd3e893a798e1682c9054ed`.
+  Update both together with the cache version. The backend closes the console while draining
+  output, owns the pipe, process and wait handles, and delivers exits before poll registration.
 - On Linux, fail a launch if entering the directory or executing the requested program fails.
   Reap the owned shell on shutdown even if it ignores hangup. Resizing a closed PTY must not
   exit the file browser.
