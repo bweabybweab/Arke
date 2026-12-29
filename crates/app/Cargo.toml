@@ -52,6 +52,9 @@ foldhash = "0.2"
 # The program out of a Linux release tarball (`update.rs`); arke-core has it already
 tar.workspace = true
 
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+alacritty_terminal.workspace = true
+
 # GPUI's Linux platform: without a window system it runs headless and opens no window.
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }

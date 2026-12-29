@@ -119,7 +119,7 @@ pub(crate) fn item_of(hidden: &str) -> Option<&str> {
 /// they fit, in groups as there. It draws none of the others just as built; what a layout lacks is
 /// added by it. Only lines every menu with the rows around them has are in it: the one below the
 /// cloud's rows comes with them (`part_cloud_items`).
-pub(crate) const DEFAULT: [&str; 58] = [
+pub(crate) const DEFAULT: [&str; 60] = [
     "icon:cut",
     "icon:copy",
     "icon:rename",
@@ -150,6 +150,8 @@ pub(crate) const DEFAULT: [&str; 58] = [
     "forget",
     "secure",
     "terminal",
+    "terminal_tab",
+    "terminal_split",
     LINE,
     "extract",
     LINE,
@@ -439,11 +441,11 @@ fn place_of(layout: &[Token], key: &str) -> Option<usize> {
 /// They go where a file's menu has the first, where a folder's has the last, and nothing goes by
 /// them. The rows only a place's menu has (`move_place` to `secure`, with "Add to whole-PC
 /// search" among them) go one under the other below "Add to favorites", as that menu has them,
-/// and the terminal below them; "Open in split pane" is right under "Open in new window".
+/// and the terminal rows below them; "Open in split pane" is right under "Open in new window".
 fn add_missing(layout: &mut Vec<Token>) {
     /// Each with the entry it goes beside, and whether below (1) or above it (0). Each goes right
-    /// under its entry, so the chain is done in order, the terminal after it.
-    const APART: [(&str, &str, usize); 16] = [
+    /// under its entry, so the chain is done in order, the terminal rows after it.
+    const APART: [(&str, &str, usize); 18] = [
         ("pin", "open_with", 1),
         ("move_place", "pin", 1),
         ("move_group", "move_place", 1),
@@ -457,6 +459,8 @@ fn add_missing(layout: &mut Vec<Token>) {
         ("forget", "search_network", 1),
         ("secure", "forget", 1),
         ("terminal", "secure", 1),
+        ("terminal_tab", "terminal", 1),
+        ("terminal_split", "terminal_tab", 1),
         ("new_window", "target", 0),
         ("open_split", "new_window", 1),
         ("paste_into", "open_split", 1),
@@ -1293,6 +1297,48 @@ mod tests {
         assert_eq!(tokens[at + 1], Token::Entry("tags"));
     }
 
+    #[test]
+    fn new_terminal_rows_follow_the_old_row_outside_user_submenus() {
+        let rows = [
+            ("Open", Some("open")),
+            ("Terminal", Some("terminal")),
+            ("Tab", Some("terminal_tab")),
+            ("Split", Some("terminal_split")),
+            ("Properties", Some("properties")),
+        ];
+        let old = ["properties", "terminal", LINE, "open"];
+        assert_eq!(
+            arranged(&rows, &layout(&old, &[])),
+            ["Properties", "Terminal", "Tab", "Split", "—", "Open"]
+        );
+        let grouped = [
+            "properties",
+            "group:1:Tools",
+            "terminal",
+            "/group",
+            LINE,
+            "open",
+        ];
+        assert_eq!(
+            arranged(&rows, &layout(&grouped, &[])),
+            ["Properties", "group:1", "Tab", "Split", "—", "Open"]
+        );
+        let custom = [
+            "terminal_split",
+            "properties",
+            "group:1:Tools",
+            "terminal_tab",
+            "/group",
+            LINE,
+            "open",
+            "terminal",
+        ];
+        assert_eq!(
+            arranged(&rows, &layout(&custom, &[])),
+            ["Split", "Properties", "group:1", "—", "Open", "Terminal"]
+        );
+    }
+
     /// #2350: "New folder" was no entry, so a layout saved before says nothing of it, wherever the
     /// user moved the rest: it is the first of the group "New" is in. Where it was put since, it
     /// stays, as a row and as a button.
@@ -1470,8 +1516,9 @@ mod tests {
              - new_folder new paste paste_shortcut undo search_folder - view \
              - extract - set_background - import_settings - archive move_new_folder - panes \
              - new_window open_split paste_into target open_with pin move_place move_group \
-             rename_place hide_place disconnect eject format cleanup search_network forget secure terminal tags shelf cloud \
-             copy_path relative_path reveal properties - pin:A more_options - remove_recent"
+             rename_place hide_place disconnect eject format cleanup search_network forget secure \
+             terminal terminal_tab terminal_split tags shelf cloud copy_path relative_path reveal \
+             properties - pin:A more_options - remove_recent"
         );
         let built: Vec<&str> = BACKGROUND.iter().map(|(label, _)| *label).collect();
         assert_eq!(arranged(&BACKGROUND, &Plan::of(&layout)), built);

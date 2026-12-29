@@ -403,9 +403,12 @@ impl Workspace {
         range.start + self.index_under(local, range, &self.tab_layout.borrow(), cx)
     }
 
-    /// Tab `ix` as it would move to another window. `None` when no pane shows a folder.
+    /// Moving rebuilds panes from their folders, which would discard a terminal session.
     fn moved_tab(&self, ix: usize, cx: &App) -> Option<MovedTab> {
         let tab = self.tabs.get(ix)?;
+        if self.tab_has_terminal(ix) {
+            return None;
+        }
         let panes: Vec<KeptPane> = tab
             .panes
             .iter()

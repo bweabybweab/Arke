@@ -196,7 +196,7 @@ impl Workspace {
 
     /// Whether `view` shows a page nothing is drawn beside (all but Home).
     fn takes_whole_width(&self, view: EntityId) -> bool {
-        self.page_icon(view).is_some() && self.home_of(view).is_none()
+        self.page_icon(view).is_some() && self.home_of(view).is_none() && !self.is_terminal(view)
     }
 
     /// Whether splitting the window with tab `ix` would show both sides: neither it nor the tab
@@ -278,7 +278,10 @@ impl Workspace {
     /// folder, so there would be nothing to repeat.
     pub(super) fn pair_syncable(&self) -> bool {
         let shown = self.shown();
-        shown.is_two() && shown.spots().all(|s| !self.tabs[s.tab].pinned)
+        shown.is_two()
+            && shown
+                .spots()
+                .all(|s| !self.tabs[s.tab].pinned && !self.is_terminal(self.view_at(s).entity_id()))
     }
 
     /// Makes the pane `spot` the one in use.
@@ -460,7 +463,7 @@ impl Workspace {
             .read(cx)
             .display_path()
             .is_some_and(|here| crate::explorer::same_folder(here, &path));
-        let pane = self.make_pane(path, None, Instant::now(), window, cx);
+        let pane = self.make_pane(Some(path), None, Instant::now(), window, cx);
         self.slide_in(pane.view.entity_id());
         let tab = Tab::new(pane);
         let id = tab.id;
@@ -473,7 +476,7 @@ impl Workspace {
     }
 
     /// The window gets a right side with `tab` in it, in use; the left one shows the tab `left`.
-    fn two_sides(&mut self, left: u64, mut tab: Tab) {
+    pub(super) fn two_sides(&mut self, left: u64, mut tab: Tab) {
         for tab in &mut self.tabs {
             tab.right = false;
         }
@@ -815,7 +818,7 @@ impl Workspace {
             }
             let was_front = Some(tab.id) == front;
             let plain = tab.merged.is_none();
-            let (mut left, mut right, mut pair) = tab.part();
+            let (mut left, mut right, mut pair) = tab.part(self);
             // The marks were for the two as one tab: they are worked out again.
             let compared = pair.compare.take().map(|state| state.end(cx)).is_some();
             left.right = false;
@@ -921,7 +924,7 @@ impl Tab {
     /// Both halves of a split tab as tabs of their own, left and right, with what they shared. A
     /// tab put together from two (`Merged`) comes apart into them as they were; otherwise the
     /// halves that keep their folder are pinned.
-    pub(super) fn part(mut self) -> (Self, Self, Pair) {
+    pub(super) fn part(mut self, workspace: &Workspace) -> (Self, Self, Pair) {
         let merged = self.merged.take();
         let pair = std::mem::take(&mut self.pair);
         let out = merged
@@ -949,6 +952,16 @@ impl Tab {
             if !stays_pinned {
                 other.name = self.name.take().filter(|_| pinned);
             }
+        }
+        // A pin added to a merged pair belongs to its folder, even after swapping sides.
+        if self.pinned && workspace.is_terminal(self.view().entity_id()) {
+            self.pinned = false;
+            other.pinned = true;
+            other.name = self.name.take();
+        } else if other.pinned && workspace.is_terminal(other.view().entity_id()) {
+            other.pinned = false;
+            self.pinned = true;
+            self.name = other.name.take();
         }
         self.hold_all();
         if out == 0 {

@@ -179,8 +179,16 @@ impl Workspace {
         }
         let shell = Arc::clone(&self.services.shell);
         let settings = SettingsStore::global(cx).read(cx).settings.clone();
-        let command_rows = crate::commands::palette_order(&settings.recent_commands)
-            .into_iter()
+        let commands_in_order =
+            crate::commands::palette_order(&settings.recent_commands).into_iter();
+        #[cfg(any(windows, target_os = "linux"))]
+        let commands_in_order = {
+            let can_start = self.terminal_target(cx).is_some();
+            commands_in_order.filter(move |c| {
+                can_start || !matches!(c.id, "open_terminal_tab" | "open_terminal_split")
+            })
+        };
+        let command_rows = commands_in_order
             .map(|c| Command {
                 id: c.id,
                 label: c.label(cx),

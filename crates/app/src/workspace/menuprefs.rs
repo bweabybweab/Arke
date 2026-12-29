@@ -350,9 +350,9 @@ mod tests {
                     pref.key
                 );
                 assert!(
-                    parts
-                        .iter()
-                        .all(|p| !p.is_empty() && !p.starts_with("menu.")),
+                    parts.iter().all(|p| !p.is_empty()
+                        && !p.starts_with("menu.")
+                        && !p.starts_with("cmd.")),
                     "{} in {locale}: {parts:?}",
                     pref.key
                 );

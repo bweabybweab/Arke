@@ -791,6 +791,12 @@ impl Explorer {
                     None,
                     C::OpenTerminal,
                 ),
+            ]);
+            #[cfg(any(windows, target_os = "linux"))]
+            if self.terminal_folder().is_some() {
+                entries.extend(terminal_destinations());
+            }
+            entries.extend([
                 MenuEntry::Separator,
                 item(pin_label(pinned), None, C::TogglePin),
                 // The folder's own, as Alt+Enter with nothing selected; Windows' would open
@@ -882,6 +888,10 @@ impl Explorer {
                 None,
                 C::OpenTerminal,
             ));
+            #[cfg(any(windows, target_os = "linux"))]
+            if new_in && !arke_core::site::off_disk(path) && self.terminal_folder().is_some() {
+                entries.extend(terminal_destinations());
+            }
         }
         let name = path
             .file_name()
@@ -1587,6 +1597,22 @@ pub(super) fn as_set(
     part_cloud_items(hide_entries(entries, &hidden))
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+fn terminal_destinations() -> [MenuEntry; 2] {
+    [
+        item(
+            t!("cmd.open_terminal_tab"),
+            None,
+            MenuCommand::OpenTerminalTab,
+        ),
+        item(
+            t!("cmd.open_terminal_split"),
+            None,
+            MenuCommand::OpenTerminalSplit,
+        ),
+    ]
+}
+
 /// `entries` without what needs other programs or windows: a page has neither.
 #[cfg(target_family = "wasm")]
 fn without_programs(mut entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
@@ -1596,6 +1622,8 @@ fn without_programs(mut entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
             item.command,
             C::RevealInExplorer
                 | C::OpenTerminal
+                | C::OpenTerminalTab
+                | C::OpenTerminalSplit
                 | C::OpenInNewWindow
                 | C::OpenWith(_)
                 | C::SetBackground

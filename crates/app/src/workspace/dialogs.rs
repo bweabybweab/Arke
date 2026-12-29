@@ -37,6 +37,23 @@ pub(super) struct Dialogs {
     net_closing: Option<Leaving<Entity<NetDialog>>>,
     /// A cancelled archive password dialog fading out.
     password_closing: Option<Leaving<Entity<ArchivePasswordDialog>>>,
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(super) terminal_close: Option<TerminalClose>,
+    /// Only during the synchronous replay of an accepted close, for exactly those sessions.
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(super) accepted: Vec<gpui::EntityId>,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+type ResumeClose = dyn FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>);
+
+#[cfg(any(windows, target_os = "linux"))]
+pub(super) struct TerminalClose {
+    pub(super) sessions: Vec<gpui::EntityId>,
+    pub(super) previous: Option<gpui::FocusHandle>,
+    pub(super) focus: gpui::FocusHandle,
+    pub(super) resume: Box<ResumeClose>,
+    pub(super) _keys: Subscription,
 }
 
 impl Dialogs {

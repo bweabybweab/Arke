@@ -199,24 +199,28 @@ fn everywhere(
 }
 
 /// The keys of Settings › Context menu these tests turn off.
-const OFF: [&str; 6] = [
+const OFF: [&str; 8] = [
     "new_tab",
     "new_window",
     "pin",
     "terminal",
+    "terminal_tab",
+    "terminal_split",
     "copy_path",
     "properties",
 ];
 
 /// Their rows, as one menu or another words them. Not "Remove from favorites", which a favorite
 /// keeps (#2785).
-fn turned_off() -> [String; 7] {
+fn turned_off() -> [String; 9] {
     [
         "sidebar.open_in_new_tab",
         "menu.open_in_new_tab",
         "menu.open_new_window",
         "sidebar.add_favorite",
         "menu.open_terminal",
+        "cmd.open_terminal_tab",
+        "cmd.open_terminal_split",
         "menu.copy_path",
         "menu.properties",
     ]
@@ -399,6 +403,94 @@ fn pick(view: &Entity<Explorer>, cx: &mut VisualTestContext, spot: Spot, key: &s
     assert!(rows.contains(&label), "no {label:?} in {rows:?}");
     side_menus::pick(cx, &label);
     refresh(cx);
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[gpui::test]
+fn terminal_place_menus_launch_in_the_chosen_folder(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let start = root.path().to_str().unwrap();
+    let tab = root.path().join("one");
+    let split = root.path().join("two");
+    let fs = FakeFs::new();
+    fs.insert_dir(start, vec![dir("one"), dir("two")]);
+    fs.insert_dir(&tab, vec![]);
+    fs.insert_dir(&split, vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), start);
+    let view = ws.read_with(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "source", loaded(start));
+    cx.simulate_resize(gpui::size(gpui::px(1500.), gpui::px(900.)));
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+        st.favorites = Some(vec![tab.clone(), split.clone()]);
+        st.pin_hint_seen = true;
+    });
+    pick(
+        &view,
+        cx,
+        Spot::Drawn("tile-slot-0"),
+        "cmd.open_terminal_tab",
+    );
+    kit::draw_until(cx, "terminal tab", |_| {
+        !shell.terminal_starts.lock().is_empty()
+    });
+    assert_eq!(tabs_read(cx).len(), 2);
+    assert_eq!(*shell.terminal_starts.lock(), [(tab.clone(), None)]);
+
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    kit::settle(cx);
+    pick(
+        &view,
+        cx,
+        Spot::Drawn("tile-slot-1"),
+        "cmd.open_terminal_split",
+    );
+    kit::draw_until(cx, "terminal split", |_| {
+        shell.terminal_starts.lock().len() == 2
+    });
+    assert_eq!(*shell.terminal_starts.lock(), [(tab, None), (split, None)]);
+    let panes = ws.read_with(cx, |ws, _| ws.pane_views());
+    assert_eq!(panes.len(), 2);
+    assert_eq!(panes[0], view);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.active_view().clone()), panes[1]);
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[gpui::test]
+fn terminal_place_menus_omit_non_disk_folders_servers_and_files(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let start = root.path().to_str().unwrap();
+    let fs = FakeFs::new();
+    fs.insert_dir(start, vec![file("note.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, start);
+    let view = ws.read_with(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "source", loaded(start));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1000.)));
+    change(cx, |st| {
+        st.favorites = Some(vec![]);
+        st.pinned = vec![
+            "sftp://me@files/srv".into(),
+            "mtp://pixel-1".into(),
+            r"\\box".into(),
+            arke_core::archive_path::ArchivePath::new(&root.path().join("docs.zip"), "folder")
+                .unwrap()
+                .to_path(),
+        ];
+        st.pin_file(&root.path().join("note.txt"));
+        st.pin_hint_seen = true;
+    });
+    for (ix, what) in ["remote", "phone", "server", "archive", "file"]
+        .into_iter()
+        .enumerate()
+    {
+        side_menus::right_click(cx, &format!("pin-row-{ix}"));
+        let rows = labels(cx, what);
+        for label in [t!("cmd.open_terminal_tab"), t!("cmd.open_terminal_split")] {
+            assert!(!rows.contains(&label.into_owned()), "{what}: {rows:?}");
+        }
+        close(cx, what);
+    }
 }
 
 /// A folder of the sidebar's tree.

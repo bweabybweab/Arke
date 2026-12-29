@@ -15,9 +15,26 @@
 #[cfg(not(windows))]
 use gpui::{
     AnyElement, CursorStyle, Decorations, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ResizeEdge, Window, div, prelude::*,
+    MouseUpEvent, ResizeEdge, div, prelude::*,
 };
-use gpui::{InteractiveElement, WindowControlArea};
+use gpui::{App, InteractiveElement, Window, WindowControlArea, actions};
+
+actions!(
+    chrome,
+    [
+        /// Ask the window's owner to close, allowing it to confirm destructive effects.
+        RequestClose
+    ]
+);
+
+/// A workspace can veto closing. Other windows have no close handler.
+pub fn request_close(window: &mut Window, cx: &mut App) {
+    if window.is_action_available(&RequestClose, cx) {
+        window.dispatch_action(Box::new(RequestClose), cx);
+    } else {
+        window.remove_window();
+    }
+}
 
 /// Title bar parts for elements.
 pub trait ChromeExt: InteractiveElement + Sized {
@@ -82,7 +99,7 @@ fn drive_area<E: InteractiveElement>(element: E, area: WindowControlArea) -> E {
         })
         .on_mouse_up(
             MouseButton::Left,
-            move |_: &MouseUpEvent, window: &mut Window, _| {
+            move |_: &MouseUpEvent, window: &mut Window, cx| {
                 if pressed().take() != Some(area) {
                     return;
                 }
@@ -90,7 +107,7 @@ fn drive_area<E: InteractiveElement>(element: E, area: WindowControlArea) -> E {
                     WindowControlArea::Min => window.minimize_window(),
                     // Toggles: restores a maximized window.
                     WindowControlArea::Max => window.zoom_window(),
-                    WindowControlArea::Close => window.remove_window(),
+                    WindowControlArea::Close => request_close(window, cx),
                     WindowControlArea::Drag => {}
                 }
             },

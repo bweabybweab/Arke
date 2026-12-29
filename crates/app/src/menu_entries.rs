@@ -306,6 +306,12 @@ menu_entries! {
         entry("terminal", Icon::Terminal, &["menu.open_terminal"]) => {
             C::OpenTerminal => row("terminal").verbs(&[WINDOWS_TERMINAL]).local(),
         }
+        entry("terminal_tab", Icon::Terminal, &["cmd.open_terminal_tab"]) => {
+            C::OpenTerminalTab => plain().local(),
+        }
+        entry("terminal_split", Icon::Split, &["cmd.open_terminal_split"]) => {
+            C::OpenTerminalSplit => plain().local(),
+        }
         entry("extract", Icon::Zip, &["menu.extract_here"]).row_only() => {
             C::ExtractToFolder => row("extract_to").label("menu.extract_to").no_glyph().local(),
             C::ExtractHere => row("extract_here").no_glyph().local(),

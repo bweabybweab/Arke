@@ -253,6 +253,19 @@ impl Explorer {
                 });
             }
             C::OpenTerminal => self.open_terminal(&targets),
+            C::OpenTerminalTab | C::OpenTerminalSplit => {
+                #[cfg(any(windows, target_os = "linux"))]
+                if targets.len() <= 1
+                    && self.terminal_folder().is_some()
+                    && let Some(path) = self.terminal_dir(&targets)
+                    && crate::terminal::disk_folder(&path)
+                {
+                    cx.emit(ExplorerEvent::OpenTerminal {
+                        path,
+                        split: command == C::OpenTerminalSplit,
+                    });
+                }
+            }
             C::Compress => self.start_compress(&targets, cx),
             C::MoveToNewFolder => self.move_into_new_folder(cx),
             C::CopyToPeer | C::MoveToPeer => self.transfer_to_peer(command == C::MoveToPeer, cx),
@@ -626,15 +639,18 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Opens a terminal in the selected folder, or the current one if nothing is selected.
+    fn terminal_dir(&self, targets: &[(PathBuf, bool)]) -> Option<PathBuf> {
+        match targets.first() {
+            Some((path, true)) => Some(path.clone()),
+            Some((_, false)) => None,
+            None => self.current_path().map(Path::to_path_buf),
+        }
+    }
+
+    /// Opens an external terminal in the selected folder, or the current one if nothing is selected.
     pub(crate) fn open_terminal(&self, targets: &[(PathBuf, bool)]) {
-        let dir = match targets.first() {
-            Some((p, true)) => p.clone(),
-            Some((_, false)) => return,
-            None => match self.current_path() {
-                Some(p) => p.to_path_buf(),
-                None => return,
-            },
+        let Some(dir) = self.terminal_dir(targets) else {
+            return;
         };
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();

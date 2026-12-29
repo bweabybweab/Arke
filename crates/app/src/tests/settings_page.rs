@@ -982,9 +982,9 @@ fn browse_buttons_apply_the_chosen_file(cx: &mut TestAppContext) {
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
     // Browse on the card shown, with `pick` chosen in the dialog (`None`: Cancel).
-    let browse = |cx: &mut VisualTestContext, pick: Option<&str>| {
+    let browse = |cx: &mut VisualTestContext, label: &str, pick: Option<&str>| {
         shell.picks.lock().push(pick.map(PathBuf::from));
-        press_as(cx, "Button", &t!("settings.browse"));
+        press_as(cx, "Button", label);
         let deadline = Instant::now() + Duration::from_secs(20);
         while !shell.picks.lock().is_empty() {
             assert!(Instant::now() < deadline, "file dialog never ran");
@@ -999,13 +999,14 @@ fn browse_buttons_apply_the_chosen_file(cx: &mut TestAppContext) {
 
     settings_category(cx, &t!("settings.appearance"));
     expand_card(cx, &t!("settings.background"));
-    browse(cx, None);
+    let label = t!("settings.browse");
+    browse(cx, &label, None);
     assert_eq!(
         settings(cx).background_image,
         None,
         "cancel changes nothing"
     );
-    browse(cx, Some(r"C:\pics\sky.png"));
+    browse(cx, &label, Some(r"C:\pics\sky.png"));
     assert_eq!(
         settings(cx).background_image,
         Some(PathBuf::from(r"C:\pics\sky.png"))
@@ -1014,13 +1015,33 @@ fn browse_buttons_apply_the_chosen_file(cx: &mut TestAppContext) {
     assert!(request.patterns.contains("*.png"), "{request:?}");
 
     settings_category(cx, &t!("settings.context_menu"));
-    browse(cx, Some(r"C:\tools\editor.exe"));
+    browse(cx, &label, Some(r"C:\tools\editor.exe"));
     assert_eq!(
         settings(cx).open_with_extra,
         vec![PathBuf::from(r"C:\tools\editor.exe")]
     );
     let request = shell.pick_requests.lock().last().cloned().unwrap();
     assert_eq!(request.patterns, "*.exe");
+
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        settings_category(cx, &t!("settings.page_integration"));
+        let label = format!("{}, {label}", t!("settings.terminal_shell"));
+        let program = if cfg!(windows) {
+            r"C:\my tools\bash.exe"
+        } else {
+            "/my tools/bash"
+        };
+        browse(cx, &label, Some(program));
+        browse(cx, &label, None);
+        assert_eq!(settings(cx).terminal_shell, Some(PathBuf::from(program)));
+        let request = shell.pick_requests.lock().last().cloned().unwrap();
+        assert_eq!(request.patterns, if cfg!(windows) { "*.exe" } else { "" });
+        assert_eq!(
+            request.folder.as_deref(),
+            std::path::Path::new(program).parent()
+        );
+    }
 }
 
 /// "A folder you choose" for new windows (#1841) and new tabs (#781): picking it asks for the

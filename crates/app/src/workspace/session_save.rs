@@ -71,8 +71,9 @@ impl Workspace {
         let shown = self.saved.shown();
         let mut tabs: Vec<crate::settings::SessionTab> = Vec::with_capacity(self.tabs.len());
         let mut shown_tabs = Vec::new();
-        // The tabs saved, by id.
-        let mut kept = Vec::with_capacity(self.tabs.len());
+        // If the active tab has no path, restore the last retained tab before it.
+        let mut active = 0;
+        let mut kept = Vec::new();
         for (ix, tab) in self.tabs.iter().enumerate() {
             let panes: Vec<PathBuf> = tab
                 .panes
@@ -85,7 +86,12 @@ impl Workspace {
             if shown.is_some_and(|s| s.has(tab.id)) {
                 shown_tabs.push(tabs.len());
             }
-            kept.push(tab.id);
+            if ix <= self.active {
+                active = tabs.len();
+            }
+            if self.sides.is_some() {
+                kept.push(tab.id);
+            }
             // One list per pane kept above (those with a path), none when nothing is expanded.
             let folds: Vec<Vec<String>> = if expanded {
                 tab.panes
@@ -125,7 +131,7 @@ impl Workspace {
                     other: serde_json::Map::new(),
                 });
         crate::settings::Session {
-            active: self.active.min(tabs.len().saturating_sub(1)),
+            active,
             tabs,
             workspace,
             split: self.saved_sides(&kept),
@@ -136,11 +142,12 @@ impl Workspace {
     /// Whether [`Self::session_snapshot`] would be `saved`, found by walking the tabs instead of
     /// building it: the window asks on every frame, and nearly always nothing changed. Mirrors
     /// the snapshot field by field; a `false` only costs building it.
-    pub(super) fn session_matches(&self, saved: &crate::settings::Session, cx: &App) -> bool {
+    pub(crate) fn session_matches(&self, saved: &crate::settings::Session, cx: &App) -> bool {
         let shown = self.saved.shown();
         // How many tabs the snapshot keeps (those with a path), and which came from the shown
         // workspace.
         let mut kept = 0;
+        let mut active = 0;
         let mut shown_tabs = Vec::new();
         // With two sides, the tabs kept, by id: where each side starts and what it shows.
         let mut ids = Vec::new();
@@ -192,6 +199,9 @@ impl Workspace {
             if shown.is_some_and(|s| s.has(tab.id)) {
                 shown_tabs.push(kept);
             }
+            if ix <= self.active {
+                active = kept;
+            }
             if self.sides.is_some() {
                 ids.push(tab.id);
             }
@@ -201,7 +211,7 @@ impl Workspace {
             .filter(|_| !shown_tabs.is_empty())
             .map(|s| (s.name(), shown_tabs.as_slice()));
         kept == saved.tabs.len()
-            && saved.active == self.active.min(kept.saturating_sub(1))
+            && saved.active == active
             && saved
                 .workspace
                 .as_ref()

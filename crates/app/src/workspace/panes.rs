@@ -101,7 +101,17 @@ impl Workspace {
         if self.tabs.get(tab_ix).is_none_or(Tab::is_split) {
             return;
         }
-        let mut pane = self.make_pane(path, None, Instant::now(), window, cx);
+        let pane = self.make_pane(Some(path), None, Instant::now(), window, cx);
+        self.add_right_pane(tab_ix, pane, window, cx);
+    }
+
+    pub(super) fn add_right_pane(
+        &mut self,
+        tab_ix: usize,
+        mut pane: super::Pane,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.slide_in(pane.view.entity_id());
         let tab = &mut self.tabs[tab_ix];
         tab.hold_all();
@@ -192,7 +202,7 @@ impl Workspace {
     ) {
         let tab = self.tabs.remove(tab_ix);
         let shown = tab.panes[keep.min(1)].view.entity_id();
-        let (left, right, pair) = tab.part();
+        let (left, right, pair) = tab.part(self);
         if let Some(compare) = pair.compare {
             compare.end(cx);
         }
@@ -267,13 +277,16 @@ impl Workspace {
         };
         let ratio = self.drawn_ratio();
         let syncable = self.pair_syncable();
+        let folders = !self.terminal_pair();
         let pair = self.pair();
         let (synced, comparing) = (
             syncable && pair.is_some_and(|p| p.synced),
-            pair.is_some_and(|p| p.compare.is_some()),
+            folders && pair.is_some_and(|p| p.compare.is_some()),
         );
         let shared = match &views[..] {
-            [left, right] if split => self.preview_beside([left, right], in_use, ratio, cx),
+            [left, right] if split && folders => {
+                self.preview_beside([left, right], in_use, ratio, cx)
+            }
             _ => None,
         };
         let reserve = shared.map_or(px(0.), crate::explorer::SharedPreview::reserve);
@@ -287,7 +300,7 @@ impl Workspace {
                 split,
                 beside,
                 active: i == in_use,
-                peer: if beside && !covered(1 - i.min(1)) {
+                peer: if beside && folders && !covered(1 - i.min(1)) {
                     paths[1 - i.min(1)].clone()
                 } else {
                     None
@@ -295,7 +308,7 @@ impl Workspace {
                 synced,
                 syncable,
                 comparing,
-                pair_toggles: beside && i == if split { last } else { in_use },
+                pair_toggles: beside && folders && i == if split { last } else { in_use },
                 share: match (split, i) {
                     (false, _) => 1.,
                     (true, 0) => ratio,
@@ -416,8 +429,10 @@ impl Workspace {
     /// search is in each pane's path box.
     /// A side showing Home has Home's title row while it is the active one (#1031).
     pub(super) fn render_panes(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let home_row = self.home_title_row(window, cx);
-        let title_row = home_row.or_else(|| {
+        let page_row = self.home_title_row(window, cx);
+        #[cfg(any(windows, target_os = "linux"))]
+        let page_row = page_row.or_else(|| self.terminal_title_row(window, cx));
+        let title_row = page_row.or_else(|| {
             if Self::tabs_in_title(cx) {
                 return None;
             }
@@ -456,6 +471,16 @@ impl Workspace {
         // While the layout editor is open a split tab shows both panes, the other one faded
         // (`edit_layout.rs`): one pane bar is arranged for both, and both draw it.
         let (Some(left_at), Some(right_at)) = (drawn.get(0), drawn.get(1)) else {
+            #[cfg(any(windows, target_os = "linux"))]
+            if let Some(page) = self.render_terminal_side(0, self.spot_in_use(), cx) {
+                return div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(page)
+                    .into_any_element();
+            }
             return div()
                 .flex_1()
                 .min_h_0()
@@ -517,6 +542,10 @@ impl Workspace {
         });
         // A side showing Home draws it in its place; the other side stays (#1031).
         let [left, right] = [(0, left_at), (1, right_at)].map(|(side, spot)| {
+            #[cfg(any(windows, target_os = "linux"))]
+            if let Some(page) = self.render_terminal_side(side, spot, cx) {
+                return page;
+            }
             self.render_home_side(side, spot, window, cx)
                 .unwrap_or_else(|| self.view_at(spot).clone().into_any_element())
         });

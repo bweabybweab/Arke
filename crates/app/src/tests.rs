@@ -151,6 +151,8 @@ mod tab_strip;
 mod tabs;
 mod tags;
 mod taken_name;
+#[cfg(any(windows, target_os = "linux"))]
+mod terminal;
 mod tests_columns;
 mod tests_commands;
 mod tests_home_favorites;
@@ -361,6 +363,15 @@ type MarkNotices = (PathBuf, Box<dyn Fn() + Send>);
 /// Where the fake mounts shares, and the folder of each mounted `\\server\share` (lower case).
 type SmbMounts = (PathBuf, Vec<(String, PathBuf)>);
 
+#[cfg(any(windows, target_os = "linux"))]
+const TERMINAL_SIZE: alacritty_terminal::event::WindowSize =
+    alacritty_terminal::event::WindowSize {
+        num_lines: 24,
+        num_cols: 80,
+        cell_width: 8,
+        cell_height: 16,
+    };
+
 #[derive(Default)]
 struct FakeShell {
     /// Drives other than `C:` that are local disks (plugged in), by root.
@@ -520,8 +531,14 @@ struct FakeShell {
     dragged_images: Mutex<Vec<Option<(PathBuf, usize)>>>,
     /// Commands run from the path bar (command line, folder).
     ran: Mutex<Vec<(String, PathBuf)>>,
-    /// Folders a terminal was opened in.
+    /// Folders an external terminal was opened in.
     terminals: Mutex<Vec<PathBuf>>,
+    #[cfg(any(windows, target_os = "linux"))]
+    terminal_starts: Mutex<Vec<(PathBuf, Option<PathBuf>)>>,
+    #[cfg(any(windows, target_os = "linux"))]
+    terminal_peers: Mutex<Vec<arke_platform::pty::TestPeer>>,
+    #[cfg(any(windows, target_os = "linux"))]
+    terminal_gate: Mutex<Option<flume::Receiver<()>>>,
     /// A terminal and File Explorer can't be started.
     refuse_programs: std::sync::atomic::AtomicBool,
     /// When dragging out to another app, simulate dragging back into Arke.
@@ -1929,6 +1946,32 @@ impl Shell for FakeShell {
         Ok(())
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
+    fn start_terminal(
+        &self,
+        dir: &Path,
+        shell: Option<&Path>,
+        size: alacritty_terminal::event::WindowSize,
+    ) -> Result<arke_platform::pty::Session, ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "start_terminal called on the UI thread"
+        );
+        let gate = self.terminal_gate.lock().clone();
+        self.terminal_starts
+            .lock()
+            .push((dir.to_owned(), shell.map(Path::to_owned)));
+        if let Some(gate) = gate {
+            let _ = gate.recv();
+        }
+        if self.refuse_programs.load(Ordering::Relaxed) {
+            return Err(ShellError::Unsupported);
+        }
+        let (session, peer) = arke_platform::pty::test_session(size);
+        self.terminal_peers.lock().push(peer);
+        Ok(session)
+    }
+
     fn run_in(&self, command_line: &str, dir: &Path) -> Result<(), ShellError> {
         assert!(
             !arke_core::fs::is_ui_thread(),
@@ -2861,7 +2904,8 @@ fn setup<'a>(
     let start = PathBuf::from(start);
     let (host, cx) = cx.add_window_view(move |window, cx| {
         use gpui::AppContext as _;
-        let view = cx.new(|cx| Explorer::new(services, start, None, Instant::now(), window, cx));
+        let view =
+            cx.new(|cx| Explorer::new(services, Some(start), None, Instant::now(), window, cx));
         // As in the window's own (`Workspace::new`): losing the keyboard fails the test.
         let focus_lost =
             cx.on_focus_lost(window, |_, window, _| crate::workspace::focus_lost(window));

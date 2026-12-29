@@ -344,6 +344,7 @@ fn imported_programs_wait_for_a_yes(cx: &mut TestAppContext) {
     };
     let from = Settings {
         show_hidden: true,
+        terminal_shell: Some("/opt/new shell/bin/bash".into()),
         ..programs(
             "",
             "theirs.exe {file}",
@@ -357,14 +358,19 @@ fn imported_programs_wait_for_a_yes(cx: &mut TestAppContext) {
     fs.insert_dir(r"C:\w", vec![file("a.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
     let (_ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\w");
-    let mine = programs("copy.exe {sources}", "mine.exe {file}", "", &["mine.exe"]);
+    let mine = Settings {
+        terminal_shell: Some("/bin/sh".into()),
+        ..programs("copy.exe {sources}", "mine.exe {file}", "", &["mine.exe"])
+    };
     change(cx, |s| {
+        s.terminal_shell.clone_from(&mine.terminal_shell);
         s.external_copy.clone_from(&mine.external_copy);
         s.external_preview.clone_from(&mine.external_preview);
         s.open_with_extra.clone_from(&mine.open_with_extra);
     });
     let runs = |s: &Settings| {
         (
+            s.terminal_shell.clone(),
             s.external_copy.clone(),
             s.external_preview.clone(),
             s.external_preview_switch.clone(),

@@ -75,6 +75,8 @@ mod tabghost;
 mod tabmove;
 mod tabs;
 mod tabstrip;
+#[cfg(any(windows, target_os = "linux"))]
+mod terminal;
 mod title_bar;
 mod tooltips;
 // The uninstaller is Windows-only (`crate::uninstall`).
@@ -164,6 +166,9 @@ actions!(
         ClearShelf
     ]
 );
+
+#[cfg(any(windows, target_os = "linux"))]
+actions!(workspace, [OpenTerminalTab, OpenTerminalSplit]);
 
 /// The keys that aren't a command's; the commands' are bound from their list (`commands.rs`).
 pub(crate) fn bind_keys(cx: &mut App) {
@@ -788,7 +793,9 @@ impl Workspace {
             start_clock: StartClock::for_window(started_at),
             status_said: status_read::StatusSaid::default(),
         };
-        let pane = this.make_pane(start_path, bench, started_at, window, cx);
+        #[cfg(any(windows, target_os = "linux"))]
+        Self::watch_terminal_close(window, cx);
+        let pane = this.make_pane(Some(start_path), bench, started_at, window, cx);
         this.tabs.push(Tab::new(pane));
         if let Some(session) = restore {
             this.restore_session(&session, window, cx);
@@ -853,7 +860,7 @@ impl Workspace {
 
     fn make_pane(
         &mut self,
-        path: PathBuf,
+        path: Option<PathBuf>,
         bench: Option<Bench>,
         started_at: Instant,
         window: &mut Window,

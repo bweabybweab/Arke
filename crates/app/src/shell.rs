@@ -2193,6 +2193,17 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = dir;
         Err(ShellError::Unsupported)
     }
+    /// Starts Arke's embedded terminal in `dir`, using the system shell if unset. Background thread.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn start_terminal(
+        &self,
+        dir: &Path,
+        shell: Option<&Path>,
+        size: alacritty_terminal::event::WindowSize,
+    ) -> Result<arke_platform::pty::Session, ShellError> {
+        let _ = (dir, shell, size);
+        Err(ShellError::Unsupported)
+    }
     /// Runs a command line in `dir` (typing `cmd`, `powershell`, `bash`, `wt`, `code .` in the path bar, like Explorer's
     /// address bar). The first word is the program (resolved via PATH and App Paths), the rest are arguments. Background thread.
     fn run_in(&self, command_line: &str, dir: &Path) -> Result<(), ShellError> {

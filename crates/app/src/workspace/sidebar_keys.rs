@@ -569,6 +569,15 @@ impl Workspace {
     fn step_region(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let order = Region::ORDER;
         let now = self.region(window, cx);
+        // Both sides remain reachable even when only the active one fits. Tab belongs to the shell.
+        if matches!(now, Region::List)
+            && self.terminal_pair()
+            && (!forward || self.is_terminal(self.active_view().entity_id()))
+            && let Some(peer) = self.beside(self.spot_in_use())
+        {
+            self.activate_spot(peer, window, cx);
+            return;
+        }
         let at = order.iter().position(|r| *r == now).unwrap_or(0);
         let sidebar = self.sidebar_takes_keys();
         // A page replaces the pane row, the search box and (but on Home, #479) the path bar
@@ -599,7 +608,15 @@ impl Workspace {
             self.active_view()
                 .update(cx, |e, cx| e.cancel_path_edit(window, cx));
         }
-        self.focus_region(next, window, cx);
+        if forward
+            && next == Region::List
+            && self.terminal_pair()
+            && let Some(peer) = self.beside(self.spot_in_use())
+        {
+            self.activate_spot(peer, window, cx);
+        } else {
+            self.focus_region(next, window, cx);
+        }
     }
 
     pub(super) fn focus_region(

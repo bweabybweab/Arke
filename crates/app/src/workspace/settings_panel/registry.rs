@@ -1603,6 +1603,14 @@ pub(super) static ROWS: &[Row] = &[
         files::external_copy,
     )
     .holds(private!(external_copy, |s| command_words(&s.external_copy))),
+    Row::new(
+        (P::Integration, G::Programs, 30),
+        "terminal-shell",
+        "settings.terminal_shell",
+        files::terminal_shell,
+    )
+    .when(|_| cfg!(any(windows, target_os = "linux")))
+    .holds(private!(terminal_shell, files::shell_name)),
     // About and updates.
     Row::new(
         (P::About, G::AboutHead, 10),
@@ -1946,6 +1954,20 @@ mod tests {
         );
         copy_rows(&rows, &mut s, &defaults);
         assert!(changed(&s, None).is_empty());
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn terminal_path_is_resettable_but_not_reported() {
+        let mut s = Settings {
+            terminal_shell: Some("/private/shell".into()),
+            ..Settings::default()
+        };
+        let rows = changed(&s, Some(PageId::Integration));
+        assert_eq!(rows[0].key, "terminal-shell");
+        assert!(!report_summary(&s).contains("private"));
+        copy_rows(&rows, &mut s, &Settings::default());
+        assert_eq!(s.terminal_shell, None);
     }
 
     /// A report has the rows that always count, with their values, and of the others only those

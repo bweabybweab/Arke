@@ -85,6 +85,16 @@ impl Explorer {
             .map(|m| m.path.as_path())
     }
 
+    /// The last listing isn't a terminal target while a different path is being opened.
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(crate) fn terminal_folder(&self) -> Option<&Path> {
+        let path = self.current_path()?;
+        (self.display_path() == Some(path)
+            && !arke_core::site::off_disk(path)
+            && arke_core::net::bare_server(path).is_none())
+        .then_some(path)
+    }
+
     /// Relists if this folder is shown (after another pane changed it on a server).
     pub(crate) fn reload_if_showing(&mut self, path: &Path, cx: &mut Context<Self>) {
         if self.current_path() == Some(path) {
@@ -194,7 +204,9 @@ impl Explorer {
     /// The pane keeps its folder and `path` is another one, or it lists the shelf, which every
     /// folder is outside of.
     pub(super) fn locked_elsewhere(&self, path: &Path) -> bool {
-        self.shows_shelf()
+        // A terminal host is locked without a folder. Even a direct reveal goes to a new tab.
+        (self.locked && self.kept_path().is_none())
+            || self.shows_shelf()
             || (self.keeps_folder()
                 && self
                     .display_path()

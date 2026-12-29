@@ -319,6 +319,9 @@ fn program_rows(programs: &Programs) -> Vec<(String, String)> {
             rows.push((setting.into_owned(), line.to_owned()));
         }
     };
+    if let Some(path) = &programs.terminal_shell {
+        add(t!("settings.terminal_shell"), &path.to_string_lossy());
+    }
     if let Some(line) = &programs.external_copy {
         add(t!("settings.external_copy"), line);
     }

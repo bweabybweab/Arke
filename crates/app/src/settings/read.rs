@@ -219,7 +219,7 @@ settings! {
         tags_on tag_names
         sort_descending default_icon_size remember_folder_views keep_running open_folders_in_arke
         win_e_opens_arke single_window swipe_nav fast_recycle fast_copy confirm_recycle
-        warn_extension_change queue_same_drive verify_copies external_copy double_click_up
+        warn_extension_change queue_same_drive verify_copies external_copy terminal_shell double_click_up
         folder_sizes hide_dotfiles show_protected single_click point_to_select keep_subfolder_crumbs
         archives_as_folders show_checkboxes checkboxes_on_icons
         status_chip group_rows alternate_details_rows group_folders_own details_tree full_dates

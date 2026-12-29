@@ -271,8 +271,12 @@ pub(super) enum SidebarAction {
     },
     /// Properties of a folder (`true`: no need to ask the disk) or a file.
     Properties(PathBuf, bool),
-    /// A drive (or any folder): Windows Terminal there, File Explorer there.
+    /// A drive (or any folder): the external terminal, a terminal in Arke, or the file manager.
     OpenTerminal(PathBuf),
+    #[cfg(any(windows, target_os = "linux"))]
+    OpenTerminalTab(PathBuf),
+    #[cfg(any(windows, target_os = "linux"))]
+    OpenTerminalSplit(PathBuf),
     OpenInExplorer(PathBuf),
     /// Windows' Format dialog for a drive.
     FormatDrive(PathBuf),
@@ -388,8 +392,8 @@ pub(super) struct TabRow {
     pub(super) roots: Vec<Option<Root>>,
     /// Each pane's folder, whose own icon the tab shows (#1176); `None` under a page.
     pub(super) folders: Vec<Option<PathBuf>>,
-    /// The page over the active pane, whose icon the tab shows instead of a folder's.
-    pub(super) page: Option<Icon>,
+    /// Split tabs draw each side's page icon, not just the active one.
+    pub(super) pages: [Option<Icon>; 2],
     pub(super) pinned: bool,
     /// The side of a split tab that has the keyboard.
     pub(super) active_pane: usize,
@@ -412,6 +416,9 @@ impl TabRow {
     /// What the folder of pane `pane` is drawn as: a folder, an archive opened as one, with the
     /// icon its file has in the list, or a drive, a server or a known folder, with the sidebar's.
     pub(super) fn folder_icon(&self, pane: usize) -> AnyElement {
+        if let Some(icon) = self.pages[pane] {
+            return page_visual(icon);
+        }
         match self.archives.get(pane) {
             Some(Some(ext)) => crate::assets::archive_visual(ext, theme::icon()),
             _ => folder_or_root(self.root(pane)),
@@ -1221,11 +1228,13 @@ impl Workspace {
             }
             rows.push(TabRow {
                 id: tab.id,
-                page: pages
-                    .get(tab.active_pane)
-                    .and_then(Option::as_ref)
-                    .map(|&(_, icon)| icon)
-                    .or_else(|| (tab.view().read(cx).shows_shelf()).then_some(Icon::Shelf)),
+                pages: std::array::from_fn(|i| {
+                    let pane = tab.panes.get(i)?;
+                    pages[i]
+                        .as_ref()
+                        .map(|&(_, icon)| icon)
+                        .or_else(|| pane.view.read(cx).shows_shelf().then_some(Icon::Shelf))
+                }),
                 tip: Self::tip_of(tab, &pages, cx),
                 archives: tab
                     .panes
@@ -1467,7 +1476,7 @@ mod tab_row_tests {
             archives: Vec::new(),
             roots: Vec::new(),
             folders: Vec::new(),
-            page: None,
+            pages: [None; 2],
             pinned,
             active_pane: 0,
             tip: tip.map(str::to_owned),

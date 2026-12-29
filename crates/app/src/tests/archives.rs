@@ -460,6 +460,11 @@ impl World {
             ("preview", format!("{:?}", shell.program_runs.lock())),
             ("command", format!("{:?}", shell.ran.lock())),
             ("terminal", format!("{:?}", shell.terminals.lock())),
+            #[cfg(any(windows, target_os = "linux"))]
+            (
+                "start_terminal",
+                format!("{:?}", shell.terminal_starts.lock()),
+            ),
             ("pin", format!("{:?}", shell.cloud_pins.lock())),
             ("shortcut", format!("{:?}", shell.shortcuts_made.lock())),
             ("pdf", format!("{:?}", shell.pdf_renders.lock())),
@@ -828,7 +833,7 @@ fn the_path_bar_reads_as_a_path_through_the_archive(cx: &mut TestAppContext) {
 }
 
 /// Every command in `entries`, in submenus and among the icon buttons too.
-fn commands_in(entries: &[MenuEntryForTest], found: &mut Vec<MenuCommand>) {
+pub(super) fn commands_in(entries: &[MenuEntryForTest], found: &mut Vec<MenuCommand>) {
     for entry in entries {
         match entry {
             MenuEntryForTest::Item(item) => found.push(item.command),
@@ -861,6 +866,8 @@ fn the_menus_offer_only_what_works(cx: &mut TestAppContext) {
         C::ExtractHere,
         C::ExtractToFolder,
         C::OpenTerminal,
+        C::OpenTerminalTab,
+        C::OpenTerminalSplit,
         C::RevealInExplorer,
         C::OpenInNewWindow,
         C::SetBackground,
@@ -934,6 +941,8 @@ fn the_menu_of_a_place_offers_only_what_works(cx: &mut TestAppContext) {
             assert!(has(&t!("menu.properties")), "{labels:?}");
             for wrong in [
                 t!("menu.open_terminal"),
+                t!("cmd.open_terminal_tab"),
+                t!("cmd.open_terminal_split"),
                 t!("menu.copy"),
                 t!("menu.cut"),
                 t!("menu.paste"),
@@ -1559,6 +1568,23 @@ fn the_system_is_never_told_a_place_in_an_archive() {
         assert!(matches!(system.media_details(item), Ok(None)));
     }
     assert_eq!(world.told(), Vec::<String>::new());
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn terminal_rejects_archive_folders_before_launch() {
+    let world = World::new();
+    let system = world.services().shell;
+    let folder = if cfg!(windows) {
+        "archive://C:/t/pack.zip!/photos"
+    } else {
+        "archive:///t/pack.zip!/photos"
+    };
+    assert!(matches!(
+        system.start_terminal(Path::new(folder), None, TERMINAL_SIZE),
+        Err(ShellError::NotInArchive)
+    ));
+    assert!(world.shell.terminal_starts.lock().is_empty());
 }
 
 /// An operation with one place in an archive among its items does none of it: not the half the

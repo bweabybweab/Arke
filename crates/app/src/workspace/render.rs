@@ -132,6 +132,21 @@ impl Render for Workspace {
         // nothing of it is built otherwise.
         let editor = self.render_layout_editor(window, cx);
         let root = div().id("workspace").key_context("Workspace");
+        #[cfg(any(windows, target_os = "linux"))]
+        let root = root
+            .on_action(
+                cx.listener(|this, _: &crate::chrome::RequestClose, window, cx| {
+                    this.request_window_close(window, cx);
+                }),
+            )
+            .on_action(cx.listener(|this, _: &super::OpenTerminalTab, window, cx| {
+                this.terminal_command(false, window, cx);
+            }))
+            .on_action(
+                cx.listener(|this, _: &super::OpenTerminalSplit, window, cx| {
+                    this.terminal_command(true, window, cx);
+                }),
+            );
         // Where no place under the pointer takes a drop, the drag card and the cursor of a drag
         // from another program say so.
         crate::explorer::report_nothing(root, crate::explorer::drop_policy::Target::Nothing)
@@ -227,7 +242,11 @@ impl Render for Workspace {
             }))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusComputerSearch, window, cx| {
-                this.page_key(window, cx, |e, window, cx| e.focus_computer_search(a, window, cx));
+                if this.is_terminal(this.active_view().entity_id()) {
+                    this.focus_computer_search(window,cx);
+                } else {
+                    this.page_key(window, cx, |e, window, cx| e.focus_computer_search(a, window, cx));
+                }
             }))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusSearch, window, cx| {
                 this.page_key(window, cx, |e, window, cx| e.focus_search(a, window, cx));
@@ -428,6 +447,11 @@ impl Render for Workspace {
                         )
                     }),
             )
+            .map(|root| {
+                #[cfg(any(windows, target_os = "linux"))]
+                let root = root.children(self.terminal_close_dialog(cx));
+                root
+            })
             .children(crate::frame_probe::marker())
             // Over everything else: the edges that resize the window where the system doesn't.
             .children(crate::chrome::resize_frame(window))

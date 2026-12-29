@@ -431,6 +431,8 @@ fn run_dispatches_allowed_commands_and_refuses_the_others(cx: &mut TestAppContex
         "delete_permanently",
         "new_folder",
         "undo",
+        "open_terminal_tab",
+        "open_terminal_split",
     ] {
         let (reply, action) = answer(&format!(r#"{{"v":1,"cmd":"run","id":"{blocked}"}}"#));
         assert_eq!(reply["error"]["code"], "not_allowed", "{blocked}");

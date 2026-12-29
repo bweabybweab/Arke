@@ -739,6 +739,11 @@ pub(crate) enum ExplorerEvent {
     OpenInSplit {
         path: PathBuf,
     },
+    #[cfg(any(windows, target_os = "linux"))]
+    OpenTerminal {
+        path: PathBuf,
+        split: bool,
+    },
     /// Folders dropped on the split button (#2405): one opens beside this pane, the first of two
     /// in this pane and the second beside it.
     OpenBeside {
@@ -1529,14 +1534,14 @@ impl Explorer {
     )]
     pub(crate) fn new(
         services: Services,
-        start_path: PathBuf,
+        start_path: Option<PathBuf>,
         bench: Option<Bench>,
         started_at: Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let (events_tx, dir_service, search, event_loop) =
-            Self::start_services(&services, &start_path, cx);
+            Self::start_services(&services, start_path.as_deref(), cx);
 
         let path_input = cx.new(|cx| TextInput::new(t!("path.placeholder").to_string(), cx));
         let input_focus = path_input.read(cx).focus_handle(cx);
@@ -1593,7 +1598,9 @@ impl Explorer {
         ));
 
         let list_focus = cx.focus_handle();
-        window.focus(&list_focus, cx);
+        if start_path.is_some() {
+            window.focus(&list_focus, cx);
+        }
         subscriptions.push(cx.on_blur(&list_focus, window, Self::keyboard_left));
         let grid_bench = bench
             .as_ref()
@@ -1614,7 +1621,7 @@ impl Explorer {
             history: History::default(),
             page: None,
             global_nav: None,
-            locked: false,
+            locked: start_path.is_none(),
             sort: defaults.0,
             // A benchmark measures a fixed view, never one saved by the user
             folder_view: folder_view::State::new(
@@ -1737,7 +1744,9 @@ impl Explorer {
             _event_loop: event_loop,
             _subscriptions: subscriptions,
         };
-        this.navigate(start_path, NavKind::New, cx);
+        if let Some(path) = start_path {
+            this.navigate(path, NavKind::New, cx);
+        }
         // Whoever opens the pane because the folder was asked for says so.
         this.printers = Printers::Stay;
         this
@@ -1747,7 +1756,7 @@ impl Explorer {
     /// opens on `start_path`, which may be being listed already (`ahead.rs`).
     fn start_services(
         services: &Services,
-        start_path: &Path,
+        start_path: Option<&Path>,
         cx: &mut Context<Self>,
     ) -> (flume::Sender<AppEvent>, DirService, SearchService, Task<()>) {
         let (events_tx, events_rx) = flume::unbounded::<AppEvent>();
@@ -1756,7 +1765,7 @@ impl Explorer {
         let sink: arke_core::service::Sink = Arc::new(move |event| {
             let _ = io_tx.send(AppEvent::Io(event));
         });
-        let mut dir_service = match ahead::take(start_path, cx) {
+        let mut dir_service = match start_path.and_then(|path| ahead::take(path, cx)) {
             Some(ahead) => ahead.hand_over(fs, sink),
             None => DirService::new(fs, sink),
         };

@@ -241,6 +241,11 @@ pub(crate) static COMMANDS: &[Command] = &[
         [],
         crate::workspace::OpenTerminal
     ),
+    // Both start a configured executable, so neither is a command other programs may run.
+    #[cfg(any(windows, target_os = "linux"))]
+    command!(files "open_terminal_tab", WORKSPACE, [], crate::workspace::OpenTerminalTab),
+    #[cfg(any(windows, target_os = "linux"))]
+    command!(files "open_terminal_split", WORKSPACE, [], crate::workspace::OpenTerminalSplit),
     command!(
         "new_window",
         WORKSPACE,

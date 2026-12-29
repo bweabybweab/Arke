@@ -108,6 +108,21 @@ fn the_wrapped_shell_answers_like_the_local_one() {
     assert_eq!(drives, Some(vec![(PathBuf::from(r"C:\"), 3)]));
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn terminal_rejects_servers_and_phones_before_launch() {
+    let local = Arc::new(FakeShell::default());
+    let shell =
+        crate::remote_shell::RemoteShell::new(local.clone(), crate::remote_shell::test_remotes());
+    for folder in [SERVER, "mtp://phone/Internal/DCIM"] {
+        assert!(matches!(
+            shell.start_terminal(Path::new(folder), None, TERMINAL_SIZE),
+            Err(ShellError::NotOnRemote)
+        ));
+    }
+    assert!(local.terminal_starts.lock().is_empty());
+}
+
 #[gpui::test]
 fn adds_an_sftp_location_and_works_in_it(cx: &mut TestAppContext) {
     let (root, _root) = temp_dir("root");

@@ -2588,6 +2588,16 @@ impl Shell for RemoteShell {
         on_disk(dir)?;
         self.inner.open_terminal(dir)
     }
+    #[cfg(any(windows, target_os = "linux"))]
+    fn start_terminal(
+        &self,
+        dir: &Path,
+        shell: Option<&Path>,
+        size: alacritty_terminal::event::WindowSize,
+    ) -> Result<arke_platform::pty::Session, ShellError> {
+        on_disk(dir)?;
+        self.inner.start_terminal(dir, shell, size)
+    }
     fn run_in(&self, command_line: &str, dir: &Path) -> Result<(), ShellError> {
         on_disk(dir)?;
         self.inner.run_in(command_line, dir)

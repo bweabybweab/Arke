@@ -59,6 +59,7 @@ pub(crate) enum BackupError {
 pub(crate) struct Programs {
     pub(crate) commands: Vec<crate::custom_commands::CustomCommand>,
     pub(crate) external_copy: Option<String>,
+    pub(crate) terminal_shell: Option<PathBuf>,
     /// The external preview program, and what it is sent as the selection moves.
     pub(crate) external_preview: Option<(String, String)>,
     /// Programs for "Open with".
@@ -85,6 +86,8 @@ impl Settings {
         let offered = self.offered_by(&from);
         from.commands.clone_from(&self.commands);
         from.open_with_extra.clone_from(&self.open_with_extra);
+        // A missing or malformed choice in a backup must not change the executable either.
+        from.terminal_shell.clone_from(&self.terminal_shell);
         if offered.external_copy.is_some() {
             from.external_copy.clone_from(&self.external_copy);
         }
@@ -121,6 +124,13 @@ impl Settings {
                 .filter(|theirs| !self.commands.iter().any(|own| own.same_as(theirs)))
                 .cloned()
                 .collect(),
+            terminal_shell: from
+                .terminal_shell
+                .as_ref()
+                .filter(|path| {
+                    !path.as_os_str().is_empty() && from.terminal_shell != self.terminal_shell
+                })
+                .cloned(),
             external_copy: Some(from.external_copy.clone())
                 .filter(|theirs| some(theirs) && *theirs != self.external_copy),
             external_preview: Some(preview(from))
@@ -140,6 +150,9 @@ impl Settings {
                 command.id = crate::custom_commands::new_id(&self.commands);
             }
             self.commands.push(command);
+        }
+        if offered.terminal_shell.is_some() {
+            self.terminal_shell = offered.terminal_shell;
         }
         if let Some(line) = offered.external_copy {
             self.external_copy = line;
@@ -161,6 +174,7 @@ impl Settings {
         Self {
             commands: own.commands,
             external_copy: own.external_copy,
+            terminal_shell: own.terminal_shell,
             external_preview: own.external_preview,
             external_preview_switch: own.external_preview_switch,
             open_with_extra: own.open_with_extra,

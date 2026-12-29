@@ -37,6 +37,8 @@ pub mod memory;
 pub mod menu_handler;
 pub mod op_summary;
 pub mod paths;
+#[cfg(any(windows, target_os = "linux"))]
+pub mod pty;
 pub mod shell_new;
 pub mod tag_mark;
 pub mod takeover;

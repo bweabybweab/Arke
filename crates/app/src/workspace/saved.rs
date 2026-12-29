@@ -59,6 +59,7 @@ pub(super) struct Saved {
 }
 
 /// The workspace opened first when Arke starts.
+#[derive(Clone)]
 struct First {
     name: String,
     /// The window has the tabs of the last session, not one Arke opened to start with.
@@ -242,7 +243,9 @@ impl Workspace {
         let Some(beside) = self.beside(spot) else {
             return;
         };
-        let pinned = [spot, beside].iter().any(|s| self.tabs[s.tab].pinned);
+        let blocked = [spot, beside]
+            .into_iter()
+            .any(|s| self.tabs[s.tab].pinned || self.is_terminal(self.view_at(s).entity_id()));
         // Of two sides, the one in use is the active tab's.
         let in_use = in_use && (beside.tab == tab_ix || tab_ix == self.active);
         let Some(pair) = self.pair_of(spot) else {
@@ -253,12 +256,13 @@ impl Workspace {
             compare.end(cx);
             cx.notify();
         }
-        if !synced || pinned || !in_use {
+        if !synced || blocked || !in_use {
             return;
         }
         let Some(step) = old.and_then(|old| path_move(&old, path)) else {
             return;
         };
+        let source = self.view_at(spot).entity_id();
         let other = self.view_at(beside).clone();
         let Some(base) = other.read(cx).current_path().map(Path::to_path_buf) else {
             return;
@@ -271,35 +275,54 @@ impl Workspace {
             PathMove::Down(names) => find_subfolder(fs.as_ref(), &from, names),
             PathMove::Up(_) => apply_move(&from, &step),
         });
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let Some(Some(target)) = target.await else {
                 return;
             };
-            other.update(cx, |e, cx| {
-                // Skip it if that pane went somewhere else in the meantime.
-                if e.current_path() == Some(base.as_path()) {
-                    e.navigate(target, NavKind::New, cx);
+            let _ = this.update(cx, |this, cx| {
+                if this
+                    .folder_pair(&other, source)
+                    .is_some_and(|pair| pair.synced)
+                    && other.read(cx).current_path() == Some(base.as_path())
+                {
+                    other.update(cx, |e, cx| e.navigate(target, NavKind::New, cx));
                 }
             });
         })
         .detach();
     }
 
+    /// The other side may have switched tabs while a folder operation ran off-thread.
+    fn folder_pair(
+        &mut self,
+        view: &Entity<Explorer>,
+        peer: gpui::EntityId,
+    ) -> Option<&mut super::sides::Pair> {
+        let (tab, pane) = self.locate(view)?;
+        let spot = Spot { tab, pane };
+        if self.view_at(self.beside(spot)?).entity_id() != peer {
+            return None;
+        }
+        self.pair_of(spot)
+    }
+
     // --- Compare folders ---
 
     pub(super) fn toggle_compare(&mut self, cx: &mut Context<Self>) {
+        let terminal = self.terminal_pair();
         let Some(pair) = self.pair_mut() else {
             return;
         };
         match pair.compare.take() {
             Some(compare) => compare.end(cx),
+            None if terminal => return,
             None => pair.compare = Some(CompareState::default()),
         }
         cx.notify();
     }
 
     pub(super) fn select_differences(&self, cx: &mut Context<Self>) {
-        if self.pair().is_none_or(|pair| pair.compare.is_none()) {
+        if self.pair().is_none_or(|pair| pair.compare.is_none()) || self.terminal_pair() {
             return;
         }
         for spot in self.shown().spots() {
@@ -311,19 +334,16 @@ impl Workspace {
     /// complete and whenever either changes. The work happens on a background thread. Another
     /// tab shown on one of the window's sides ends it, as another folder does.
     pub(super) fn refresh_compare(&mut self, cx: &mut Context<Self>) {
+        let Some(compare) = self.pair().and_then(|pair| pair.compare.as_ref()) else {
+            return;
+        };
         let shown = self.shown();
         let (Some(left), Some(right)) = (shown.get(0), shown.get(1)) else {
             return;
         };
         let views = [left, right].map(|spot| self.view_at(spot).clone());
-        let Some(pair) = self.pair_mut() else {
-            return;
-        };
-        let Some(compare) = &pair.compare else {
-            return;
-        };
-        if !compare.is_for(&views) {
-            if let Some(compare) = pair.compare.take() {
+        if self.terminal_pair() || !compare.is_for(&views) {
+            if let Some(compare) = self.pair_mut().and_then(|pair| pair.compare.take()) {
                 compare.end(cx);
                 cx.notify();
             }
@@ -355,8 +375,7 @@ impl Workspace {
                 // Still comparing the same listings?
                 let [left, right] = views;
                 let current = this
-                    .locate(&left)
-                    .and_then(|(tab, pane)| this.pair_of(Spot { tab, pane }))
+                    .folder_pair(&left, right.entity_id())
                     .and_then(|pair| pair.compare.as_ref())
                     .is_some_and(|c| c.seen == Some(key));
                 if !current {
@@ -392,32 +411,41 @@ impl Workspace {
 
     /// The name a new workspace is offered under (#829): the title of the first tab that isn't
     /// pinned (pinned tabs are often the same ones, so they don't tell one apart), and how many
-    /// tabs come with it, as in "Downloads + 2". `count` is the number of tabs saved. "Workspace"
-    /// when no tab has a title.
-    pub(super) fn name_from_tabs(&self, count: usize, cx: &App) -> String {
-        let tab = self
+    /// tabs come with it, as in "Downloads + 2". None if there are no folders to save.
+    pub(super) fn name_from_tabs(&self, cx: &App) -> Option<(String, usize)> {
+        let mut count = 0;
+        let (tab, view) = self
             .tabs
             .iter()
-            .find(|t| !t.pinned)
-            .or_else(|| self.tabs.first());
-        let title = tab.map(|tab| {
-            let view = tab.view();
-            tab.name
-                .clone()
-                .filter(|_| tab.pinned)
-                .or_else(|| self.page_title(view.entity_id()).map(|(title, _)| title))
-                .unwrap_or_else(|| view.read(cx).folder_title().to_string())
-        });
-        match title.as_deref().map(clean_name).filter(|t| !t.is_empty()) {
-            Some(title) if count > 1 => t!(
+            .filter_map(|tab| {
+                let view = std::iter::once(tab.view())
+                    .chain(tab.panes.iter().map(|p| &p.view))
+                    .find(|view| view.read(cx).kept_path().is_some())?;
+                count += 1;
+                Some((tab, view))
+            })
+            .min_by_key(|(tab, _)| tab.pinned)?;
+        let title = tab
+            .name
+            .as_ref()
+            .filter(|_| tab.pinned)
+            .cloned()
+            .or_else(|| self.page_title(view.entity_id()).map(|(title, _)| title))
+            .unwrap_or_else(|| view.read(cx).folder_title().to_string());
+        let title = clean_name(&title);
+        let name = if title.is_empty() {
+            t!("workspaces.default_name").into_owned()
+        } else if count > 1 {
+            t!(
                 "workspaces.name_more",
                 name = title,
                 count = arke_core::format::format_count(count - 1)
             )
-            .into_owned(),
-            Some(title) => title,
-            None => t!("workspaces.default_name").into_owned(),
-        }
+            .into_owned()
+        } else {
+            title
+        };
+        Some((name, count))
     }
 
     /// Opens the saved workspace `name`: its tabs replace the open ones, which stay in the
@@ -447,12 +475,36 @@ impl Workspace {
                 return;
             }
         }
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.defer_terminal_close(
+            |_, _| true,
+            |_| {
+                let name = name.to_owned();
+                move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    this.open_saved_workspace(&name, window, cx);
+                }
+            },
+            window,
+            cx,
+        ) {
+            return;
+        }
         let left = self.leave_tabs(cx);
         self.switch_tabs(left, &saved.session(), window, cx);
     }
 
     /// Opens the kept tabs that are in no workspace: they are this window's again, no longer kept.
     pub(crate) fn open_unsaved_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if WorkspaceStore::global(cx)
+            .read(cx)
+            .workspaces()
+            .unsaved()
+            .is_some()
+            && self.defer_terminal_close(|_, _| true, |_| Self::open_unsaved_tabs, window, cx)
+        {
+            return;
+        }
         let kept = WorkspaceStore::global(cx)
             .update(cx, |store, cx| store.update(Workspaces::take_unsaved, cx));
         if let Some(kept) = kept {
@@ -532,6 +584,9 @@ impl Workspace {
     /// only the tabs pinned since are kept, as unsaved ones.
     fn leave_tabs(&self, cx: &mut Context<Self>) -> Left {
         let now = self.workspace_snapshot(cx);
+        if now.tabs.is_empty() {
+            return Left::Closed;
+        }
         let shown = self.shown_workspace(cx);
         let store = WorkspaceStore::global(cx);
         match shown {
@@ -611,17 +666,19 @@ impl Workspace {
         };
         for (ix, tab) in self.tabs.iter().enumerate() {
             let page = self.tab_page(ix, cx);
+            let panes = tab
+                .panes
+                .iter()
+                .filter(|p| !self.is_terminal(p.view.entity_id()));
             let on = |saved: &&SessionTab| {
                 saved.page == page
-                    && (tab.panes.iter().map(|p| p.view.read(cx).kept_path()))
+                    && (panes.clone().map(|p| p.view.read(cx).kept_path()))
                         .eq(saved.panes.iter().map(|path| Some(path.as_path())))
             };
             let Some(saved) = saved.tabs.iter().find(on) else {
                 continue;
             };
-            for (pane, (path, names)) in
-                (tab.panes.iter()).zip(saved.panes.iter().zip(&saved.expanded))
-            {
+            for (pane, (path, names)) in panes.zip(saved.panes.iter().zip(&saved.expanded)) {
                 if !names.is_empty() {
                     pane.view
                         .update(cx, |e, _| e.restore_expanded(path.clone(), names));
@@ -661,6 +718,10 @@ impl Workspace {
 
     /// On to the workspace of [`Self::go_to_start_workspace`].
     fn go_to_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.dialogs.terminal_close.is_some() {
+            return;
+        }
         let Some(first) = self.saved.first.take() else {
             return;
         };
@@ -676,8 +737,26 @@ impl Workspace {
             }
             return;
         };
+        // The user may have started a shell while the workspace file was loading. Keep the
+        // startup request in the confirmation, not in the per-frame queue, so Cancel sticks.
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.defer_terminal_close(
+            |_, _| true,
+            |_| {
+                let first = first.clone();
+                move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    this.saved.first = Some(first);
+                    this.go_to_first(window, cx);
+                }
+            },
+            window,
+            cx,
+        ) {
+            return;
+        }
         // Those pinned in no workspace stay in none.
         if let Some(mut pinned) = first.pinned {
+            let saved = store.read(cx).workspaces();
             let known = |tab: &SessionTab| saved.list().iter().any(|w| w.has_pinned(tab));
             pinned.tabs.retain(|tab| !known(tab));
             store.update(cx, |store, cx| {
@@ -769,6 +848,9 @@ impl Workspace {
     /// Undo on the toast. The window shows it from now on.
     pub(super) fn update_workspace(&mut self, name: &str, cx: &mut Context<Self>) {
         let now = self.workspace_snapshot(cx);
+        if now.tabs.is_empty() {
+            return;
+        }
         let before = WorkspaceStore::global(cx).update(cx, |store, cx| {
             let before = store.workspaces().get(name).cloned()?;
             let saved = store.update(|w| w.save_window(&before.name, &now), cx);
@@ -973,7 +1055,13 @@ impl Workspace {
         let shown = self.saved.shown.as_ref()?;
         let saved = (WorkspaceStore::try_global(cx)?.read(cx).workspaces()).get(&shown.name)?;
         // One that keeps up is shown whichever tabs are open.
-        (saved.auto || self.tabs.iter().any(|t| shown.has(t.id))).then_some(saved)
+        (saved.auto
+            || self
+                .tabs
+                .iter()
+                .enumerate()
+                .any(|(ix, t)| shown.has(t.id) && !self.tab_is_terminal(ix)))
+        .then_some(saved)
     }
 
     /// The tab list's name for screen readers: "Tabs", then the workspace's name.

@@ -714,7 +714,7 @@ impl Sidebar {
             DraggedTab {
                 ix,
                 title: drag_title,
-                page: tab.page,
+                page: tab.pages[tab.active_pane],
                 root: tab.root(tab.active_pane).cloned(),
             },
             move |dragged, grab, _, cx| {
@@ -735,7 +735,7 @@ impl Sidebar {
         } else {
             let title = tab.titles.first().cloned().unwrap_or_default();
             // Home, Settings and Recycle Bin use their own page icon.
-            let icon = if let Some(icon) = tab.page {
+            let icon = if let Some(icon) = tab.pages[0] {
                 super::page_visual(icon)
             } else {
                 let custom = self.tab_icons(tab, cx).into_iter().next().flatten();

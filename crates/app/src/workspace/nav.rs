@@ -78,7 +78,7 @@ impl Workspace {
         SettingsStore::global(cx).read(cx).settings.nav_scope == NavScope::AcrossTabs
     }
 
-    fn pane_of(&self, id: EntityId) -> Option<(usize, usize)> {
+    pub(super) fn pane_of(&self, id: EntityId) -> Option<(usize, usize)> {
         self.tabs.iter().enumerate().find_map(|(t, tab)| {
             tab.panes
                 .iter()

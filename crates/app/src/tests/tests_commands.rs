@@ -1668,6 +1668,15 @@ fn open_in_terminal_is_in_the_shortcuts_list(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     open_shortcuts(cx, "terminal");
     assert!(cx.debug_bounds("shortcut-key-open_terminal").is_some());
+    #[cfg(any(windows, target_os = "linux"))]
+    for id in ["open_terminal_tab", "open_terminal_split"] {
+        let command = crate::commands::find(id).unwrap();
+        assert!(command.default_keys().is_empty());
+        assert!(
+            cx.debug_bounds(format!("shortcut-key-{id}").leak())
+                .is_some()
+        );
+    }
 }
 
 #[gpui::test]
@@ -1675,6 +1684,82 @@ fn duplicate_tab_is_in_the_shortcuts_list(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     open_shortcuts(cx, "duplicate");
     assert!(cx.debug_bounds("shortcut-key-duplicate_tab").is_some());
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[gpui::test]
+fn terminal_palette_launches_the_visible_folder_not_the_selection(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let fs = FakeFs::new();
+    fs.insert_dir(root, vec![dir("child")]);
+    fs.insert_dir(root.join("child"), Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, shell.clone(), root.to_str().unwrap());
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(780.)));
+    let view = ws.read_with(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "loaded", loaded(root.to_str().unwrap()));
+    cx.simulate_keystrokes("home");
+    assert_eq!(
+        view.read_with(cx, |v, _| selected_name(v)).as_deref(),
+        Some("child")
+    );
+    for (ix, key) in ["cmd.open_terminal_tab", "cmd.open_terminal_split"]
+        .iter()
+        .enumerate()
+    {
+        ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+        kit::settle(cx);
+        cx.simulate_keystrokes("ctrl-shift-p");
+        let title = t!(*key).into_owned();
+        cx.simulate_input(&title);
+        assert_eq!(labels(&ws, cx).first(), Some(&title));
+        cx.simulate_keystrokes("enter");
+        kit::draw_until(cx, "palette launch", |_| {
+            shell.terminal_peers.lock().len() == ix + 1
+        });
+        assert_eq!(shell.terminal_starts.lock()[ix], (root.to_owned(), None));
+        assert_eq!(ws.read_with(cx, |ws, _| ws.pane_views().len()), ix + 1);
+        assert!(shell.terminals.lock().is_empty());
+        // No implicit home or hidden host when a terminal has the focus.
+        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.simulate_input("terminal");
+        let listed = labels(&ws, cx);
+        assert!(!listed.contains(&t!("cmd.open_terminal_tab").into_owned()));
+        assert!(!listed.contains(&t!("cmd.open_terminal_split").into_owned()));
+        cx.simulate_keystrokes("escape");
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[gpui::test]
+fn terminal_actions_reject_pending_or_covered_folders(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let next = root.join("next");
+    let fs = FakeFs::new();
+    fs.insert_dir(root, vec![dir("next")]);
+    fs.insert_dir(&next, vec![]);
+    fs.hang(&next);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs.clone(), shell.clone(), root.to_str().unwrap());
+    let view = ws.read_with(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "loaded", loaded(root.to_str().unwrap()));
+    let launch = |cx: &mut VisualTestContext| {
+        cx.dispatch_action(crate::workspace::OpenTerminalTab);
+        cx.dispatch_action(crate::workspace::OpenTerminalSplit);
+        kit::settle(cx);
+    };
+    view.update(cx, |v, cx| v.navigate(next.clone(), NavKind::New, cx));
+    launch(cx);
+    fs.release(&next);
+    wait_until(cx, &view, "new folder", loaded(next.to_str().unwrap()));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    kit::settle(cx);
+    let tabs = tabs_read(cx);
+    launch(cx);
+    assert_eq!(tabs_read(cx), tabs);
+    assert!(shell.terminal_starts.lock().is_empty());
 }
 
 #[gpui::test]

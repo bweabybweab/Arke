@@ -247,6 +247,14 @@ impl Workspace {
             SidebarAction::OpenTerminal(path) => {
                 self.active_view().read(cx).open_terminal(&[(path, true)]);
             }
+            #[cfg(any(windows, target_os = "linux"))]
+            SidebarAction::OpenTerminalTab(path) => {
+                self.open_terminal_here(path, false, window, cx)
+            }
+            #[cfg(any(windows, target_os = "linux"))]
+            SidebarAction::OpenTerminalSplit(path) => {
+                self.open_terminal_here(path, true, window, cx)
+            }
             SidebarAction::OpenInExplorer(path) => {
                 self.active_view()
                     .read(cx)
@@ -492,7 +500,7 @@ impl Workspace {
                     crate::platform::sys::restore_window(hwnd);
                 }
             }
-            SidebarAction::WindowClose => window.remove_window(),
+            SidebarAction::WindowClose => crate::chrome::request_close(window, cx),
             SidebarAction::OpenSettings => {
                 self.open_settings(&super::super::OpenSettings, window, cx);
             }

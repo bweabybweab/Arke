@@ -804,6 +804,15 @@ mod access_tests {
             access_hit(&entries[1..], None, 't'),
             AccessHit::Run(C::OpenTerminal)
         );
+        // The two destinations inside Arke must not take T from the external terminal.
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            let background = super::super::sample::MenuKind::Background.built();
+            assert_eq!(
+                access_hit(&background, None, 't'),
+                AccessHit::Run(C::OpenTerminal)
+            );
+        }
     }
 
     #[test]

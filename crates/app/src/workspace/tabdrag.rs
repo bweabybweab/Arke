@@ -512,7 +512,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let from = self.tab_drag.tab?;
-        if self.tabs.get(from).is_none_or(|t| t.pinned) {
+        if self.tabs.get(from).is_none_or(|t| t.pinned) || self.tab_is_terminal(from) {
             return None;
         }
         Some(pin_zone(cx.listener(
@@ -597,7 +597,12 @@ impl Sidebar {
     pub(super) fn pin_drop_zone(&self) -> Option<gpui::Stateful<gpui::Div>> {
         let tabs = &self.props.tabs;
         let from = tabs.dragged?;
-        if tabs.rows.get(from).is_none_or(|t| t.pinned) {
+        if tabs.rows.get(from).is_none_or(|t| {
+            t.pinned
+                || t.pages[..t.titles.len()]
+                    .iter()
+                    .all(|&p| p == Some(Icon::Terminal))
+        }) {
             return None;
         }
         Some(pin_zone(self.on_window(

@@ -2637,6 +2637,10 @@ fn tray_heading(count: usize) -> gpui::Div {
 /// Arke's entries, or another program's item by the last part of its name, with the icon it last
 /// had. `None` for one this version doesn't know.
 fn hidden_row(s: &Settings, key: &str) -> Option<DraggedRow> {
+    #[cfg(not(any(windows, target_os = "linux")))]
+    if matches!(key, "terminal_tab" | "terminal_split") {
+        return None;
+    }
     if let Some(name) = menu_layout::item_of(key) {
         let label = name.rsplit(" › ").next().unwrap_or(name).trim().to_owned();
         let pinned = s.menu_pinned.iter().any(|k| k == name);
@@ -3054,25 +3058,26 @@ mod tests {
     }
 
     /// A file's menu and the ones like it: a folder's "Add to favorites" goes down to where a file
-    /// has it, with "Open terminal".
+    /// has it, with the terminal rows.
     const AFTER_A_FILE: &[(MenuKind, &str)] = {
         use MenuKind as K;
         &[
             (
                 K::Folder,
                 "open new_tab - new_folder new search_folder - archive move_new_folder - panes \
-                 - new_window open_split paste_into target pin search_network terminal tags shelf cloud \
-                 copy_path relative_path reveal properties - more_options",
+                 - new_window open_split paste_into target pin search_network terminal terminal_tab \
+                 terminal_split tags shelf cloud copy_path relative_path reveal properties - more_options",
             ),
             (
                 K::Background,
-                "new paste paste_shortcut undo - view - pin terminal copy_path reveal properties - more_options",
+                "new paste paste_shortcut undo - view - pin terminal terminal_tab terminal_split \
+                 copy_path reveal properties - more_options",
             ),
             (
                 K::Side,
                 "new_tab - new_window open_split paste_into pin move_place move_group \
-                 rename_place hide_place disconnect eject format cleanup search_network forget secure terminal \
-                 copy_path reveal properties - more_options - remove_recent",
+                 rename_place hide_place disconnect eject format cleanup search_network forget secure \
+                 terminal terminal_tab terminal_split copy_path reveal properties - more_options - remove_recent",
             ),
         ]
     };
@@ -3089,8 +3094,8 @@ mod tests {
             ),
             (
                 K::Background,
-                "new paste paste_shortcut undo - view - pin terminal - copy_path reveal properties \
-                 - more_options",
+                "new paste paste_shortcut undo - view - pin terminal terminal_tab terminal_split \
+                 - copy_path reveal properties - more_options",
             ),
             (
                 K::Archive,
@@ -3111,8 +3116,8 @@ mod tests {
             (
                 K::Side,
                 "new_tab - pin move_place move_group rename_place hide_place disconnect eject format \
-                 cleanup search_network forget secure terminal - new_window open_split \
-                 paste_into copy_path reveal properties - more_options - remove_recent",
+                 cleanup search_network forget secure terminal terminal_tab terminal_split - new_window \
+                 open_split paste_into copy_path reveal properties - more_options - remove_recent",
             ),
         ]
     };
@@ -3131,7 +3136,8 @@ mod tests {
                 K::Folder,
                 "open new_tab - new_folder new search_folder - archive move_new_folder - panes \
                  - new_window open_split paste_into target tags shelf cloud copy_path \
-                 relative_path reveal terminal - pin search_network properties - more_options",
+                 relative_path reveal terminal terminal_tab terminal_split - pin search_network \
+                 properties - more_options",
             ),
             (
                 K::Several,
@@ -3157,7 +3163,7 @@ mod tests {
             ),
             (
                 K::Side,
-                "new_tab - new_window open_split paste_into copy_path reveal terminal \
+                "new_tab - new_window open_split paste_into copy_path reveal terminal terminal_tab terminal_split \
                  - pin move_place move_group rename_place hide_place disconnect eject format cleanup \
                  search_network forget secure properties - more_options - remove_recent",
             ),
@@ -3178,13 +3184,13 @@ mod tests {
             (
                 K::Folder,
                 "open new_tab new_window open_split - new_folder new search_folder - archive \
-                 move_new_folder - panes - pin - search_network - terminal reveal paste_into \
-                 target tags shelf cloud copy_path relative_path properties more_options",
+                 move_new_folder - panes - pin - search_network - terminal terminal_tab terminal_split \
+                 reveal paste_into target tags shelf cloud copy_path relative_path properties more_options",
             ),
             (
                 K::Background,
-                "new paste paste_shortcut undo - view - pin - terminal reveal copy_path properties \
-                 more_options",
+                "new paste paste_shortcut undo - view - pin - terminal terminal_tab terminal_split \
+                 reveal copy_path properties more_options",
             ),
             (
                 K::Several,
@@ -3238,6 +3244,22 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn terminal_destinations_can_be_customized_independently() {
+        let mut s = Settings::default();
+        let folder = MenuKind::Folder;
+        drop_hidden(&mut s, folder, &dragged(MenuOwner::Entry("terminal_tab")));
+        drop_button(&mut s, folder, &with_icon("terminal_split"), 0);
+        for kind in [folder, MenuKind::Side] {
+            let rows = owners(kind, &s);
+            assert!(rows.contains(&Some(MenuOwner::Entry("terminal"))));
+            assert!(!rows.contains(&Some(MenuOwner::Entry("terminal_tab"))));
+            assert!(!rows.contains(&Some(MenuOwner::Entry("terminal_split"))));
+            assert_eq!(buttons(kind, &s).0[0], MenuOwner::Entry("terminal_split"));
+        }
     }
 
     /// Dropped into the box, an entry is turned off and a pinned command unpinned; one that

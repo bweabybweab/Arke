@@ -2624,6 +2624,16 @@ impl Shell for WinShell {
         Ok(())
     }
 
+    fn start_terminal(
+        &self,
+        dir: &Path,
+        shell: Option<&Path>,
+        size: alacritty_terminal::event::WindowSize,
+    ) -> Result<arke_platform::pty::Session, ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        Ok(arke_platform::pty::start(dir, shell, size)?)
+    }
+
     fn run_in(&self, command_line: &str, dir: &Path) -> Result<(), ShellError> {
         debug_assert!(
             !arke_core::fs::is_ui_thread(),

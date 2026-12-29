@@ -717,6 +717,10 @@ fn folder() -> Vec<MenuEntry> {
         item(pin_label(false), None, C::TogglePin),
         row(C::ToggleSearchNetwork),
         row(C::OpenTerminal),
+        #[cfg(any(windows, target_os = "linux"))]
+        row(C::OpenTerminalTab),
+        #[cfg(any(windows, target_os = "linux"))]
+        row(C::OpenTerminalSplit),
         MenuEntry::Separator,
     ];
     rows.extend(moving_rows());
@@ -772,6 +776,10 @@ fn background() -> Vec<MenuEntry> {
             C::RevealInExplorer,
         ),
         row(C::OpenTerminal),
+        #[cfg(any(windows, target_os = "linux"))]
+        row(C::OpenTerminalTab),
+        #[cfg(any(windows, target_os = "linux"))]
+        row(C::OpenTerminalSplit),
         MenuEntry::Separator,
         item(pin_label(false), None, C::TogglePin),
         row(C::Properties),
@@ -813,6 +821,10 @@ fn side() -> Vec<MenuEntry> {
         side_row("secure"),
         MenuEntry::Separator,
         row(C::OpenTerminal),
+        #[cfg(any(windows, target_os = "linux"))]
+        row(C::OpenTerminalTab),
+        #[cfg(any(windows, target_os = "linux"))]
+        row(C::OpenTerminalSplit),
         item(
             lab("open_explorer", super::open_in_file_manager_label()),
             None,

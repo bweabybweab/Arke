@@ -849,28 +849,43 @@ impl Workspace {
             return None;
         }
         let search = self.home_here()?.view.read(cx).search_box();
-        let middle = Self::page_title_middle(
+        Some(self.side_title_row(
             t!("home.title").into_owned(),
             Icon::KfHome,
             search.map(IntoElement::into_any_element),
+            window,
+            cx,
+        ))
+    }
+
+    pub(super) fn side_title_row(
+        &self,
+        name: String,
+        icon: Icon,
+        search: Option<AnyElement>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let middle = Self::page_title_middle(
+            name,
+            icon,
+            search,
             ["home-drag", "home-drag-end"],
             &cx.entity().downgrade(),
             window,
             cx,
         );
-        Some(
-            div()
-                .h(theme::h_bar())
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(theme::s_2())
-                .pr(theme::s_8())
-                .children(Self::page_lead(cx))
-                .children(middle)
-                .children(self.page_caption(window, cx))
-                .into_any_element(),
-        )
+        div()
+            .h(theme::h_bar())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(theme::s_2())
+            .pr(theme::s_8())
+            .children(Self::page_lead(cx))
+            .children(middle)
+            .children(self.page_caption(window, cx))
+            .into_any_element()
     }
 
     /// Home's paper over the pane `view`: the pane's path row, the page, and the pane's notices.

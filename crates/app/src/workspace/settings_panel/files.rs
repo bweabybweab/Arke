@@ -13,7 +13,7 @@ use gpui::{AnyElement, ClickEvent, Context, Entity, Focusable as _, Window, prel
 use super::rows::{
     card, choice, command_field, set, sub_row, sub_row_with, switch, text_button, two_controls,
 };
-use super::{Page, SettingsPanel};
+use super::{Browse, Page, SettingsEvent, SettingsPanel};
 use crate::assets::Icon;
 use crate::explorer::drop_policy::DragDefault;
 use crate::settings::{NavScope, Settings, SettingsStore};
@@ -364,6 +364,32 @@ pub(super) fn external_preview_switch(p: &Page<'_>, cx: &mut Context<SettingsPan
         t!("settings.external_preview_switch"),
         Some(t!("settings.external_preview_switch_desc")),
         command_field((input, focused)),
+    )
+}
+
+pub(super) fn shell_name(s: &Settings) -> Cow<'static, str> {
+    s.terminal_shell.as_deref().map_or_else(
+        || t!("settings.terminal_default"),
+        |path| Cow::Owned(arke_core::path::shown_text(path)),
+    )
+}
+
+pub(super) fn terminal_shell(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Terminal,
+        t!("settings.terminal_shell"),
+        Some(Cow::Owned(format!(
+            "{}\n{}",
+            t!("settings.terminal_shell_desc"),
+            shell_name(p.s)
+        ))),
+        text_button(
+            "terminal-shell-browse",
+            t!("settings.browse"),
+            cx.listener(|_, _: &ClickEvent, _, cx| {
+                cx.emit(SettingsEvent::Browse(Browse::TerminalShell))
+            }),
+        ),
     )
 }
 

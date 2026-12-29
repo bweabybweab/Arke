@@ -325,6 +325,8 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                 START_MENU,
                 "settings.external_preview",
                 "settings.external_copy",
+                #[cfg(any(windows, target_os = "linux"))]
+                "settings.terminal_shell",
             ],
         ),
         (

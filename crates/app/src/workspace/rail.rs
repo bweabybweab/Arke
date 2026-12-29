@@ -1519,7 +1519,7 @@ impl Sidebar {
         };
         let active = ix == tabs.active;
         let title = tab.titles.get(tab.active_pane).cloned().unwrap_or_default();
-        let icon_el = if let Some(page_icon) = tab.page {
+        let icon_el = if let Some(page_icon) = tab.pages[tab.active_pane] {
             icon(page_icon, active)
         } else {
             // The folder's own icon, as on the tab (#1176).

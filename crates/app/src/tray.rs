@@ -16,6 +16,9 @@ use crate::{platform, settings, update, update_quiet, workspace};
 /// "Quit" of the icon's menu and of the palette. The icon goes as Arke quits (`install_tray`),
 /// which may wait for a copy.
 pub(crate) fn quit(cx: &mut App) {
+    #[cfg(any(windows, target_os = "linux"))]
+    cx.defer(|cx| workspace::Workspace::quit_after_terminals(&[], cx));
+    #[cfg(not(any(windows, target_os = "linux")))]
     update_quiet::quit(update_quiet::QuitReason::User, cx);
 }
 

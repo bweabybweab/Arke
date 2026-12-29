@@ -282,6 +282,7 @@ pub(crate) struct SettingsPanel {
 pub(super) enum Browse {
     BackgroundImage,
     OpenWithProgram,
+    TerminalShell,
     /// The program of the custom command being written.
     CommandProgram,
     ImportSettings,
@@ -316,6 +317,15 @@ impl Browse {
                 t!("openwith.filter"),
                 "*.exe",
                 None,
+            ),
+            Self::TerminalShell => (
+                t!("settings.terminal_shell"),
+                t!("openwith.filter"),
+                if cfg!(windows) { "*.exe" } else { "" },
+                s.terminal_shell
+                    .as_deref()
+                    .and_then(std::path::Path::parent)
+                    .map(PathBuf::from),
             ),
             Self::CommandProgram => (
                 t!("openwith.pick_title"),
@@ -632,6 +642,7 @@ impl Workspace {
     fn picked(&self, what: Browse, path: PathBuf, cx: &mut Context<Self>) {
         match what {
             Browse::BackgroundImage => set(cx, |s| s.background_image = Some(path)),
+            Browse::TerminalShell => set(cx, |s| s.terminal_shell = Some(path)),
             Browse::OpenWithProgram => set(cx, |s| {
                 if !s.open_with_extra.contains(&path) {
                     s.open_with_extra.push(path);

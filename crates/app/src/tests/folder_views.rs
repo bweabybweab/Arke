@@ -546,7 +546,7 @@ fn remembered_views_survive_a_restart(cx: &mut TestAppContext) {
         cx.new(|cx| {
             Explorer::new(
                 services,
-                PathBuf::from(r"C:\a"),
+                Some(PathBuf::from(r"C:\a")),
                 None,
                 Instant::now(),
                 window,

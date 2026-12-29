@@ -31,8 +31,10 @@ license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
+alacritty_terminal = { version = "=0.26.0", default-features = false }
 # Linux: the C library's calls the standard library doesn't wrap (local time, ...)
 libc = "0.2"
+rustix = { version = "1", features = ["fs", "pty", "termios"] }
 # Linux: text in the locale's legacy character set (Big5, EUC-JP, ...); already in the build
 encoding_rs = "0.8"
 # Linux: the session bus (the XDG desktop portal), the same zbus GPUI's Linux platform uses
@@ -278,6 +280,8 @@ incremental = false
 # GPUI, its Windows and Linux platforms and its Linux renderer with Arke's changes on top
 # (third_party/README.md lists them). Re-apply when gpui-pre is upgraded.
 [patch.crates-io]
+# Arke must release each PTY as its pane closes, not only when the process exits.
+alacritty_terminal = { path = "third_party/alacritty_terminal" }
 # Test windows build the accessibility tree, so tests can read it (#322).
 gpui-pre = { path = "third_party/gpui-pre" }
 gpui-pre-windows = { path = "third_party/gpui-pre-windows" }

@@ -219,8 +219,10 @@ pub(crate) enum MenuCommand {
     Undo,
     /// Redo the last undone file operation (Ctrl+Y).
     Redo,
-    /// Open in terminal (the selected folder, or the current one).
+    /// Open in the external terminal (the selected folder, or the current one).
     OpenTerminal,
+    OpenTerminalTab,
+    OpenTerminalSplit,
     /// Compress the selection into one zip.
     Compress,
     /// Move the selection into a new folder.

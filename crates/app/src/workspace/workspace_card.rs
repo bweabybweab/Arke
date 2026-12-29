@@ -742,8 +742,10 @@ impl Workspace {
             let look = (saved.icon.clone(), saved.color());
             (saved.name.clone(), look, saved.tabs.len())
         } else {
-            let tabs = self.workspace_snapshot(cx).tabs.len();
-            let name = store.free_name(&clean_name(&self.name_from_tabs(tabs, cx)));
+            let Some((title, tabs)) = self.name_from_tabs(cx) else {
+                return;
+            };
+            let name = store.free_name(&clean_name(&title));
             (name, (None, store.free_color()), tabs)
         };
         let (at, plus) = self.card_place(window, cx);
@@ -860,6 +862,9 @@ impl Workspace {
     /// The open tabs are the workspace `name` from now on, whose icon comes into the bottom row.
     fn make_workspace(&mut self, name: &str, look: &Look, cx: &mut Context<Self>) {
         let now = self.workspace_snapshot(cx);
+        if now.tabs.is_empty() {
+            return;
+        }
         let made = WorkspaceStore::global(cx).update(cx, |store, cx| {
             store.update(
                 |w| {

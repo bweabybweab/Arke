@@ -1308,6 +1308,8 @@ pub(crate) struct Settings {
     /// (`external.rs`). Empty: off. Before 0.10 `use_teracopy` (see
     /// `legacy_tools::migrate`).
     pub(crate) external_copy: String,
+    /// The executable for new terminal panes. None uses the system shell.
+    pub(crate) terminal_shell: Option<PathBuf>,
     /// Double click on empty list space goes up one level.
     pub(crate) double_click_up: bool,
     /// Compute folder sizes in the background (local disks only).
@@ -1614,6 +1616,7 @@ impl Default for Settings {
             queue_same_drive: true,
             verify_copies: false,
             external_copy: String::new(),
+            terminal_shell: None,
             double_click_up: false,
             folder_sizes: true,
             // As every Linux file manager does: the home folder is full of them.
@@ -3113,6 +3116,7 @@ mod tests {
     #[test]
     fn an_import_offers_what_runs_programs() {
         let theirs = Settings {
+            terminal_shell: Some("/opt/new shell/bin/bash".into()),
             external_copy: "copy.exe {sources}".into(),
             external_preview: "look.exe {file}".into(),
             external_preview_switch: "Go|{file}".into(),
@@ -3122,11 +3126,13 @@ mod tests {
         };
         let mine = Settings {
             external_copy: "copy.exe {sources}".into(),
+            terminal_shell: Some("/bin/sh".into()),
             open_with_extra: vec!["a.exe".into()],
             ..Settings::default()
         };
         let offered = mine.offered_by(&theirs);
         let expected = Programs {
+            terminal_shell: Some("/opt/new shell/bin/bash".into()),
             external_preview: Some(("look.exe {file}".into(), "Go|{file}".into())),
             open_with: vec!["b.exe".into()],
             ..Programs::default()
@@ -3138,6 +3144,14 @@ mod tests {
         assert_eq!(applied.offered_by(&theirs), Programs::default());
         assert_eq!(applied.before_import(mine.clone()), mine);
         assert_eq!(mine.offered_by(&Settings::default()), Programs::default());
+        for input in [
+            br#"{"arke_settings_export":1}"#.as_slice(),
+            br#"{"arke_settings_export":1,"terminal_shell":23}"#,
+        ] {
+            let old = parse_export(input).unwrap();
+            assert_eq!(old.terminal_shell, None);
+            assert_eq!(mine.imported(old).terminal_shell, mine.terminal_shell);
+        }
     }
 
     /// Pinning fills the tiles first, then the list. Unpinning works from either. Entries can move

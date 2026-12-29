@@ -299,6 +299,16 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContex
     (ws, cx)
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+fn terminal(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_terminal_here(std::env::temp_dir(), false, window, cx);
+    });
+    kit::draw_until(cx, "shell ready for input", |cx| {
+        kit::drawn(cx, "terminal-grid") && Screen::read(cx).find(&t!("terminal.starting")).is_none()
+    });
+}
+
 fn view_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<Explorer> {
     ws.update(cx, |ws, _| ws.active_view().clone())
 }
@@ -462,6 +472,27 @@ const SURFACES: &[Surface] = &[
             cx.simulate_click(at, gpui::Modifiers::none());
         },
         sources: &["dialog:settings-reset-dialog"],
+    },
+    #[cfg(any(windows, target_os = "linux"))]
+    Surface {
+        name: "end terminal sessions",
+        kind: Kind::Dialog,
+        open: |ws, cx| {
+            terminal(ws, cx);
+            cx.simulate_keystrokes("ctrl-w");
+        },
+        sources: &["dialog:terminal-end-dialog"],
+    },
+    #[cfg(any(windows, target_os = "linux"))]
+    Surface {
+        name: "paste terminal commands",
+        kind: Kind::Dialog,
+        open: |ws, cx| {
+            terminal(ws, cx);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("one\ntwo".into()));
+            cx.simulate_keystrokes("ctrl-shift-v");
+        },
+        sources: &["dialog:terminal-paste-dialog"],
     },
     Surface {
         name: "command palette",
@@ -1175,12 +1206,17 @@ fn check_menu(
             let key = n.json()["aria"]["access_key"].as_str();
             key.filter(|k| !k.is_empty()).map(str::to_owned)
         };
-        // A menu with access keys (a Windows menu's underlined letters) has one on every item,
-        // but for one whose every letter another row has (`NO_KEY` in `explorer/menu/access.rs`).
-        let keyless = |n: &Node<'_>| n.label() == t!("tag.list");
+        // Only the external terminal takes T. Both embedded destinations must be reached by
+        // the arrows below, like a tag list whose letters are taken by other rows.
         if all.iter().any(|n| access(n).is_some()) {
-            for item in all.iter().filter(|n| access(n).is_none() && !keyless(n)) {
-                problems.push(format!("{} tells no access key", desc(item)));
+            for item in &all {
+                let embedded = item.label() == t!("cmd.open_terminal_tab")
+                    || item.label() == t!("cmd.open_terminal_split");
+                if embedded && access(item).is_some() {
+                    problems.push(format!("{} takes an access key", desc(item)));
+                } else if !embedded && item.label() != t!("tag.list") && access(item).is_none() {
+                    problems.push(format!("{} tells no access key", desc(item)));
+                }
             }
         }
         // What the arrows must reach: the items without an access key, which reaches them too
@@ -1441,6 +1477,8 @@ keyboard_reach_tests! {
     #[cfg_attr(not(windows), ignore = "the uninstaller is Windows only")]
     remove_arke_by_keyboard => "remove Arke",
     reset_settings_by_keyboard => "reset settings",
+    end_terminal_by_keyboard => "end terminal sessions",
+    paste_terminal_by_keyboard => "paste terminal commands",
     command_palette_by_keyboard => "command palette",
     highlights_by_keyboard => "highlights",
     tag_list_by_keyboard => "list of tags",

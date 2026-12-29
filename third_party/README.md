@@ -1006,6 +1006,21 @@ except for:
   both. Not kept by `cargo xtask gpui-patches`: compare the copy with the crates.io package of
   the same version by hand.
 
+## alacritty_terminal 0.26.0
+
+Alacritty's terminal library (Apache-2.0), used without default features. Arke closes individual
+terminals while the rest of the application stays open:
+
+- The Windows backend uses the system ConPTY API, closes the console while draining output, owns
+  the pipe, process and wait handles, and delivers exits that predate poll registration.
+- On Linux, fail a launch if entering the directory or executing the requested program fails.
+  Reap the owned shell on shutdown even if it ignores hangup. Resizing a closed PTY must not
+  exit the file browser.
+- The IO reader can report a thread creation failure to the calling pane.
+
+The upstream reference recordings and their integration test target are omitted. Compare with
+crates.io by hand when updating; this copy isn't managed by the GPUI patch tool.
+
 ## nucleo-matcher 0.3.1
 
 The matcher of nucleo (MPL-2.0), unchanged except for:

@@ -191,6 +191,23 @@ impl Workspace {
             ExplorerEvent::OpenInSplit { path } => {
                 self.open_in_split(tab_ix, pane_ix, path.clone(), window, cx);
             }
+            #[cfg(any(windows, target_os = "linux"))]
+            ExplorerEvent::OpenTerminal { path, split } => {
+                if self.page_icon(source.entity_id()).is_none()
+                    && source.read(cx).terminal_folder().is_some()
+                {
+                    self.open_terminal_at(
+                        Spot {
+                            tab: tab_ix,
+                            pane: pane_ix,
+                        },
+                        path.clone(),
+                        *split,
+                        window,
+                        cx,
+                    );
+                }
+            }
             ExplorerEvent::OpenBeside { folders } => {
                 self.open_beside(source, folders, window, cx);
             }

@@ -34,6 +34,8 @@ pub(super) struct Owner {
 /// was opened from, are this module's.
 #[derive(Default)]
 pub(super) struct Pages {
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(super) terminals: std::collections::HashMap<EntityId, super::terminal::TerminalPage>,
     /// Open Settings page (holds focus).
     pub(super) settings: Option<super::settings_panel::SettingsPage>,
     /// Open Recycle Bin page.
@@ -197,7 +199,7 @@ impl Workspace {
             self.dismiss_page(&owner, window, cx);
             stepped = true;
         }
-        if !stepped {
+        if !stepped || self.is_terminal(self.active_view().entity_id()) {
             return;
         }
         let view = self.active_view().clone();
@@ -342,9 +344,44 @@ impl Workspace {
         }
     }
 
+    pub(super) fn is_terminal(&self, view: EntityId) -> bool {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            self.pages.terminals.contains_key(&view)
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            let _ = view;
+            false
+        }
+    }
+
+    pub(super) fn tab_is_terminal(&self, ix: usize) -> bool {
+        self.tabs.get(ix).is_some_and(|tab| {
+            tab.panes
+                .iter()
+                .all(|p| self.is_terminal(p.view.entity_id()))
+        })
+    }
+
+    pub(super) fn tab_has_terminal(&self, ix: usize) -> bool {
+        self.tabs
+            .get(ix)
+            .is_some_and(|t| t.panes.iter().any(|p| self.is_terminal(p.view.entity_id())))
+    }
+
+    pub(super) fn terminal_pair(&self) -> bool {
+        let shown = self.shown();
+        shown.is_two()
+            && shown
+                .spots()
+                .any(|s| self.is_terminal(self.view_at(s).entity_id()))
+    }
+
     /// Whether a page covers the active tab.
     pub(super) fn page_shown(&self) -> bool {
-        self.home_open()
+        self.is_terminal(self.active_view().entity_id())
+            || self.home_open()
             || self.settings_open()
             || self.recycle_open()
             || self.whats_new_open()
@@ -381,6 +418,10 @@ impl Workspace {
 
     /// Focus handle of the page the active tab shows, if one covers its list.
     pub(super) fn page_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(page) = self.terminal_of(self.active_view().entity_id()) {
+            return Some(gpui::Focusable::focus_handle(&page.view, cx));
+        }
         if self.settings_open() {
             return self.pages.settings.as_ref().map(|p| p.focus.clone());
         }
@@ -452,12 +493,26 @@ impl Workspace {
 
     /// Page shown in this list view, used for the tab title.
     pub(super) fn page_title(&self, view: EntityId) -> Option<(String, Icon)> {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(page) = self.terminal_of(view) {
+            return Some((
+                t!(
+                    "terminal.title",
+                    folder = arke_core::path::shown_name(&page.dir)
+                )
+                .into_owned(),
+                Icon::Terminal,
+            ));
+        }
         self.pages.title_of(view)
     }
 
     /// The icon of the page shown in this list view: [`Self::page_title`] without translating
     /// its name, for what asks on every frame only which page it is, or whether there is one.
     pub(super) fn page_icon(&self, view: EntityId) -> Option<Icon> {
+        if self.is_terminal(view) {
+            return Some(Icon::Terminal);
+        }
         self.pages.kind_of(view).map(PageKind::icon)
     }
 
@@ -597,13 +652,7 @@ impl Workspace {
         let view = self.active_view();
         let page = self
             .page_title(view.entity_id())
-            .filter(|_| {
-                self.home_open()
-                    || self.settings_open()
-                    || self.recycle_open()
-                    || self.whats_new_open()
-                    || self.welcome_open()
-            })
+            .filter(|_| self.page_shown())
             .map(|(title, _)| title);
         if let Some(page) = page {
             return format!("{page} - Arke");

@@ -890,6 +890,23 @@ const fn hex(v: u32) -> Rgba {
     }
 }
 
+/// Explicit terminal colors follow xterm's palette, independent of the window theme.
+pub fn terminal_indexed(index: u8) -> Rgba {
+    const ANSI: [u32; 16] = [
+        0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5, 0x7f7f7f,
+        0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff,
+    ];
+    const CUBE: [u32; 6] = [0, 95, 135, 175, 215, 255];
+    hex(match index {
+        0..=15 => ANSI[index as usize],
+        16..=231 => {
+            let n = usize::from(index - 16);
+            CUBE[n / 36] << 16 | CUBE[n / 6 % 6] << 8 | CUBE[n % 6]
+        }
+        _ => (8 + 10 * u32::from(index - 232)) * 0x010101,
+    })
+}
+
 /// Light. Contrast on surface/ground: muted 8.4/7.8, subtle 5.0/4.8, signal 5.0/4.7.
 pub(crate) const LIGHT: Palette = Palette {
     ground: hex(0xf3f3f3),
@@ -2627,6 +2644,23 @@ pub(crate) fn to_oklch(color: Rgba) -> (f32, f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_indexed_uses_xterm_primaries_cube_and_gray_ramp() {
+        for (index, expected) in [
+            (1, 0xcd0000),
+            (12, 0x5c5cff),
+            (15, 0xffffff),
+            (16, 0x000000),
+            (67, 0x5f87af),
+            (196, 0xff0000),
+            (231, 0xffffff),
+            (232, 0x080808),
+            (255, 0xeeeeee),
+        ] {
+            assert_eq!(terminal_indexed(index), hex(expected), "index {index}");
+        }
+    }
 
     /// Inner corners follow the outer ones: a menu's rows, inset from its sides, round off with
     /// it; and a dialog's button bar, with the space above it, keeps the dialog's padding.

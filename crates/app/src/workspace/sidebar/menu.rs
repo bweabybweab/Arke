@@ -63,6 +63,10 @@ pub(super) const fn list_command(action: &SidebarAction) -> Option<MenuCommand> 
         A::TogglePin(_) | A::TogglePinFile(_) => C::TogglePin,
         A::ToggleSearchNetwork(_) => C::ToggleSearchNetwork,
         A::OpenTerminal(_) => C::OpenTerminal,
+        #[cfg(any(windows, target_os = "linux"))]
+        A::OpenTerminalTab(_) => C::OpenTerminalTab,
+        #[cfg(any(windows, target_os = "linux"))]
+        A::OpenTerminalSplit(_) => C::OpenTerminalSplit,
         A::OpenInExplorer(_) => C::RevealInExplorer,
         A::CutItem(_) => C::Cut,
         A::CopyItem(_) => C::Copy,
@@ -182,6 +186,8 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         A::Layout(action) => return action.glyph(),
         // The file list's commands have theirs above. The saved workspaces have their own
         // pictures (`sidebar_menu_panel`).
+        #[cfg(any(windows, target_os = "linux"))]
+        A::OpenTerminalTab(_) | A::OpenTerminalSplit(_) => return None,
         A::OpenInNewTab(_)
         | A::OpenInNewWindow(_)
         | A::OpenInSplit(_)
@@ -267,6 +273,8 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::ForgetShare(_) | A::ForgetRemote(_) => "forget",
         A::RequireSecure(_) => "secure",
         A::OpenTerminal(_) => "terminal",
+        #[cfg(any(windows, target_os = "linux"))]
+        A::OpenTerminalTab(_) | A::OpenTerminalSplit(_) => return None,
         A::OpenInExplorer(_) => "open_explorer",
         A::CopyPath(_) => "copy_path",
         A::CopyItem(_) => "copy_item",
@@ -405,6 +413,8 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::ForgetRemote(_)
         | A::RequireSecure(_)
         | A::MapDrive => 2,
+        #[cfg(any(windows, target_os = "linux"))]
+        A::OpenTerminalTab(_) | A::OpenTerminalSplit(_) => 3,
         A::OpenTerminal(_)
         | A::OpenInExplorer(_)
         | A::CutItem(_)
@@ -897,6 +907,17 @@ impl Workspace {
                 t!("menu.open_terminal"),
                 SidebarAction::OpenTerminal(place.clone()),
             ));
+            #[cfg(any(windows, target_os = "linux"))]
+            items.extend([
+                row(
+                    t!("cmd.open_terminal_tab"),
+                    SidebarAction::OpenTerminalTab(place.clone()),
+                ),
+                row(
+                    t!("cmd.open_terminal_split"),
+                    SidebarAction::OpenTerminalSplit(place.clone()),
+                ),
+            ]);
         }
         if !remote {
             items.push(row(
@@ -1829,16 +1850,16 @@ impl Workspace {
                     SidebarAction::TogglePin(path),
                 )
             });
-        let mut items = vec![(
-            if pinned {
+        let terminal = self.tab_is_terminal(ix);
+        let mut items = Vec::new();
+        if !terminal {
+            let label = if pinned {
                 t!("sidebar.unpin_tab")
             } else {
                 t!("sidebar.pin_tab")
-            }
-            .to_string()
-            .into(),
-            SidebarAction::TogglePinTab(ix),
-        )];
+            };
+            items.push(row(label, SidebarAction::TogglePinTab(ix)));
+        }
         // Only a pinned tab with one folder can be named; the name goes with the pin.
         let nameable = pinned
             && !split
@@ -1849,10 +1870,12 @@ impl Workspace {
         if nameable {
             items.push(row(t!("menu.rename"), SidebarAction::RenameTab(ix)));
         }
-        items.push((
-            t!("sidebar.duplicate_tab").to_string().into(),
-            SidebarAction::DuplicateTab(ix),
-        ));
+        if !terminal {
+            items.push(row(
+                t!("sidebar.duplicate_tab"),
+                SidebarAction::DuplicateTab(ix),
+            ));
+        }
         items.extend(folder);
         // Its key (Ctrl+W) is on the right of the row (`menu_shortcut`).
         items.push(row(t!("sidebar.close_tab"), SidebarAction::CloseTab(ix)));

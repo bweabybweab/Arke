@@ -332,7 +332,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
-        let pane = self.make_pane(path, None, Instant::now(), window, cx);
+        let pane = self.make_pane(Some(path), None, Instant::now(), window, cx);
         let at = self.put_tab(Tab::new(pane), slot);
         if activate {
             self.activate(at, window, cx);
@@ -410,6 +410,13 @@ impl Workspace {
 
     pub(super) fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.note_active(cx);
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(ask) = &self.dialogs.terminal_close {
+            if !ask.focus.contains_focused(window, cx) {
+                window.focus(&ask.focus, cx);
+            }
+            return;
+        }
         let focus = self
             .page_focus(cx)
             .unwrap_or_else(|| self.active_view().read(cx).focus_handle(cx));
@@ -425,16 +432,70 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if Self::horizontal_tabs(cx) && self.tabs.len() > 1 {
-            self.hold_tab_widths(ix);
+        self.close_one_tab(ix, true, window, cx);
+    }
+
+    /// Tabs can part or merge while confirmation is open. Never close a newly joined neighbor.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn close_original_pane(
+        &mut self,
+        id: gpui::EntityId,
+        targets: &[gpui::EntityId],
+        mouse: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((ix, side)) = self.pane_of(id) else {
+            return;
+        };
+        let tab = &self.tabs[ix];
+        if tab.is_split() && !targets.contains(&tab.panes[1 - side].view.entity_id()) {
+            self.close_pane(ix, side, window, cx);
+        } else {
+            self.close_one_tab(ix, mouse, window, cx);
         }
-        self.close_tab(ix, window, cx);
     }
 
     /// Closes a tab (both panes in dual pane). Closing the last tab closes the window.
     pub(crate) fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_one_tab(ix, false, window, cx);
+    }
+
+    fn close_one_tab(
+        &mut self,
+        ix: usize,
+        mouse: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if ix >= self.tabs.len() {
             return;
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            let id = self.tabs[ix].id;
+            if self.defer_terminal_close(
+                |tab, _| tab.id == id,
+                |ws| {
+                    let panes: Vec<_> = ws.tabs[ix]
+                        .panes
+                        .iter()
+                        .map(|p| p.view.entity_id())
+                        .collect();
+                    move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        for &id in &panes {
+                            this.close_original_pane(id, &panes, mouse, window, cx);
+                        }
+                    }
+                },
+                window,
+                cx,
+            ) {
+                return;
+            }
+        }
+        if mouse && Self::horizontal_tabs(cx) && self.tabs.len() > 1 {
+            self.hold_tab_widths(ix);
         }
         if self.tabs.len() == 1 {
             // By default the last tab closes the window, like File Explorer and browsers (#98).
@@ -443,21 +504,37 @@ impl Workspace {
             if SettingsStore::global(cx).read(cx).settings.last_tab
                 == crate::settings::LastTabAction::Home
             {
-                // Already on Home: there is nothing left to close.
-                if !self.home_open() {
+                // A terminal's pathless host can't become a Home tab.
+                if self.tab_has_terminal(ix) {
+                    self.remember_closed(ix, cx);
+                    self.open_home_fresh(true, true, window, cx);
+                    self.discard_tab(ix, cx);
+                } else if !self.home_open() {
                     self.remember_closed(ix, cx);
                     self.open_home_fresh(false, true, window, cx);
                 }
                 return;
             }
+            #[cfg(any(windows, target_os = "linux"))]
+            self.request_window_close(window, cx);
+            #[cfg(not(any(windows, target_os = "linux")))]
             window.remove_window();
             return;
         }
         self.remember_closed(ix, cx);
-        // Dropping the tab stops its directory service, watchers and searches.
-        self.take_tab(ix, cx);
+        self.discard_tab(ix, cx);
         self.focus_active(window, cx);
         cx.notify();
+    }
+
+    /// `take_tab` also moves tabs, so only a discard ends their sessions.
+    fn discard_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let tab = self.take_tab(ix, cx);
+        #[cfg(any(windows, target_os = "linux"))]
+        for pane in &tab.panes {
+            self.end_terminal(pane.view.entity_id(), cx);
+        }
+        drop(tab);
     }
 
     /// Records a tab about to close, for Ctrl+Shift+T.
@@ -523,7 +600,7 @@ impl Workspace {
                 });
                 together = Together::WithPrevious;
             }
-            self.take_tab(ix, cx);
+            self.discard_tab(ix, cx);
         }
     }
 
@@ -534,7 +611,7 @@ impl Workspace {
         for ix in (0..self.tabs.len()).rev() {
             if ids.contains(&self.tabs[ix].id) {
                 away.extend(self.closed_tab(ix, cx));
-                self.take_tab(ix, cx);
+                self.discard_tab(ix, cx);
             }
         }
         away
@@ -704,14 +781,22 @@ impl Workspace {
 
     /// Tab context menu "Duplicate": opens a tab on the same folder next to it.
     pub(crate) fn duplicate_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self
-            .tabs
-            .get(ix)
-            .and_then(|t| t.view().read(cx).display_path().map(Path::to_path_buf))
-        else {
-            return;
+        let Some(tab) = self.tabs.get(ix) else { return };
+        let view = if self.is_terminal(tab.view().entity_id()) {
+            let Some(folder) = tab
+                .panes
+                .iter()
+                .find(|p| !self.is_terminal(p.view.entity_id()))
+            else {
+                return;
+            };
+            &folder.view
+        } else {
+            tab.view()
         };
-        self.open_tab(path, ix + 1, true, window, cx);
+        if let Some(path) = view.read(cx).display_path().map(Path::to_path_buf) {
+            self.open_tab(path, ix + 1, true, window, cx);
+        }
     }
 
     /// Tab context menu "Close other tabs": keeps only `keep`. Closed tabs can be restored with Ctrl+Shift+T.
@@ -727,8 +812,8 @@ impl Workspace {
         // On its side of the window: the others on the same strip.
         let doomed: Vec<u64> = self.tabs[self.side_range(self.is_right(keep))]
             .iter()
+            .filter(|t| !t.pinned && t.id != id)
             .map(|t| t.id)
-            .filter(|other| *other != id)
             .collect();
         self.close_tabs_by_id(&doomed, Some(id), window, cx);
     }
@@ -736,14 +821,13 @@ impl Workspace {
     /// Tab context menu "Close all tabs": closes every tab that isn't pinned. With nothing
     /// pinned, one tab on the home folder stays so the window doesn't close.
     pub(crate) fn close_all_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let kept = if self.tabs.iter().any(|t| t.pinned) {
-            None
-        } else {
-            let at = self.end_of_tabs();
-            let at = self.insert_tab(home(), at, false, window, cx);
-            Some(self.tabs[at].id)
-        };
-        self.close_unpinned_except(kept, window, cx);
+        let doomed: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|t| !t.pinned)
+            .map(|t| t.id)
+            .collect();
+        self.close_tabs_by_id(&doomed, None, window, cx);
     }
 
     /// Tab context menu "Close tabs to the right" ("below" in the vertical list, #457): closes
@@ -823,23 +907,6 @@ impl Workspace {
         self.close_tabs_by_id(&doomed, None, window, cx);
     }
 
-    /// Closes every unpinned tab except the one with id `keep`. They can be restored with
-    /// Ctrl+Shift+T. The active tab stays active if it's still open, else the kept one is.
-    fn close_unpinned_except(
-        &mut self,
-        keep: Option<u64>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let doomed: Vec<u64> = self
-            .tabs
-            .iter()
-            .filter(|t| Some(t.id) != keep)
-            .map(|t| t.id)
-            .collect();
-        self.close_tabs_by_id(&doomed, keep, window, cx);
-    }
-
     /// Closes the unpinned tabs among `doomed` (ids). The active tab stays active if it's still
     /// open, else the tab `fallback` is (or the first). Closed tabs can be restored with
     /// Ctrl+Shift+T.
@@ -850,20 +917,52 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self
-            .tabs
-            .iter()
-            .any(|t| !t.pinned && doomed.contains(&t.id))
-        {
+        let closes = |t: &Tab| !t.pinned && doomed.contains(&t.id);
+        if !self.tabs.iter().any(closes) {
             return;
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.defer_terminal_close(
+            |tab, _| closes(tab),
+            |ws| {
+                let targets: Vec<_> = ws
+                    .tabs
+                    .iter()
+                    .filter(|t| closes(t))
+                    .flat_map(|t| t.panes.iter().map(|p| p.view.entity_id()))
+                    .collect();
+                move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    let mut ids = Vec::new();
+                    for ix in 0..this.tabs.len() {
+                        let tab = &this.tabs[ix];
+                        if tab.pinned {
+                            continue;
+                        }
+                        let included = |p: &super::Pane| targets.contains(&p.view.entity_id());
+                        if tab.panes.iter().all(included) {
+                            ids.push(tab.id);
+                        } else if let Some(side) = tab.panes.iter().position(included) {
+                            this.close_pane(ix, side, window, cx);
+                        }
+                    }
+                    this.close_tabs_by_id(&ids, fallback, window, cx);
+                }
+            },
+            window,
+            cx,
+        ) {
+            return;
+        }
+        // Only after confirmation: Cancel must not leave an extra Home tab behind.
+        if self.tabs.iter().all(closes) {
+            self.insert_tab(home(), self.end_of_tabs(), false, window, cx);
         }
         let active_id = self.tabs[self.active].id;
         // Close from the back so indices stay valid; the first closed is restored last.
         for ix in (0..self.tabs.len()).rev() {
-            let tab = &self.tabs[ix];
-            if !tab.pinned && doomed.contains(&tab.id) {
+            if closes(&self.tabs[ix]) {
                 self.remember_closed(ix, cx);
-                self.take_tab(ix, cx);
+                self.discard_tab(ix, cx);
             }
         }
         self.active = self
@@ -879,11 +978,22 @@ impl Workspace {
     /// Pins or unpins a tab. Pinning moves it to the end of the pinned tabs of its side,
     /// unpinning to just after them.
     pub(crate) fn toggle_pin(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(ix) else {
+        let Some(tab) = self.tabs.get(ix) else { return };
+        let terminal = tab
+            .panes
+            .iter()
+            .position(|p| self.is_terminal(p.view.entity_id()));
+        if let Some(side) = terminal
+            && (!tab.is_split() || self.is_terminal(tab.panes[1 - side].view.entity_id()))
+        {
             return;
-        };
+        }
+        let tab = &mut self.tabs[ix];
         tab.pinned = !tab.pinned;
         tab.hold_all();
+        if let Some(side) = terminal {
+            tab.panes[side].free = tab.pinned;
+        }
         // The name goes with the pin.
         tab.name = None;
         if let Some(merged) = &mut tab.merged {
@@ -910,7 +1020,8 @@ impl Workspace {
         for tab in &self.tabs {
             for (ix, pane) in tab.panes.iter().enumerate() {
                 let view = pane.view.read(cx);
-                let keeps = tab.keeps(ix) || view.shows_shelf();
+                let keeps =
+                    tab.keeps(ix) || view.shows_shelf() || self.is_terminal(pane.view.entity_id());
                 if view.locked != keeps {
                     pane.view.update(cx, |e, cx| {
                         e.locked = keeps;
@@ -996,7 +1107,24 @@ impl Workspace {
             return;
         };
         let side = side.min(1);
-        if let Some(kept) = KeptPane::of(tab.panes[side].view.read(cx)) {
+        let only_terminal = self.is_terminal(tab.panes[1 - side].view.entity_id());
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            let id = tab.panes[side].view.entity_id();
+            if self.defer_terminal_close(
+                |_, view| view == id,
+                |_| {
+                    move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        this.close_original_pane(id, &[id], false, window, cx);
+                    }
+                },
+                window,
+                cx,
+            ) {
+                return;
+            }
+        }
+        if let Some(kept) = KeptPane::of(self.tabs[tab_ix].panes[side].view.read(cx)) {
             // Reopens next to the tab, on the side it was on.
             self.closed.push(ClosedTab {
                 panes: vec![kept],
@@ -1019,8 +1147,15 @@ impl Workspace {
         if let Some(compare) = std::mem::take(&mut tab.pair).compare {
             compare.end(cx);
         }
-        drop(closed);
         self.active = tab_ix;
+        if only_terminal && tab.pinned {
+            tab.pinned = false;
+            tab.name = None;
+            self.sort_tabs();
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        self.end_terminal(closed.view.entity_id(), cx);
+        drop(closed);
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -1116,7 +1251,7 @@ impl Workspace {
     /// page the same way, whether or not a folder is under it.
     pub(super) fn active_keeps_folder(&self, cx: &App) -> bool {
         let view = self.active_view().read(cx);
-        if view.shows_shelf() {
+        if view.shows_shelf() || self.is_terminal(self.active_view().entity_id()) {
             return true;
         }
         let released = view.locked && !view.keeps_folder() && !self.active_shows_page();
