@@ -19,8 +19,26 @@ use gpui::{
 };
 
 use crate::a11y::A11yExt as _;
+use crate::settings::SettingsStore;
 use crate::shell::Shell;
 use crate::theme;
+
+pub(crate) const DEFAULT_FONT: &str = "JetBrainsMono Nerd Font Mono";
+
+pub(crate) fn font(family: &str) -> gpui::Font {
+    let mut face = if family.is_empty() {
+        gpui::font(DEFAULT_FONT)
+    } else {
+        gpui::font(family.to_owned())
+    };
+    // A programming ligature must not move the glyphs after it off their cells.
+    face.features = gpui::FontFeatures::disable_ligatures();
+    face
+}
+
+pub(crate) fn font_size(size: u8) -> Pixels {
+    theme::fs_14() * (f32::from(size) / 14.)
+}
 
 /// The pane header can now show the resolved executable instead of the default-shell label.
 pub(crate) struct Started;
@@ -41,7 +59,9 @@ pub(crate) struct TerminalView {
     failure: Option<String>,
     updates: Option<Task<()>>,
     redraw_pending: bool,
-    _keys: Subscription,
+    _subscriptions: Vec<Subscription>,
+    face: gpui::Font,
+    em: Pixels,
     input: input::Input,
     frame: paint::Frame,
     bounds: Bounds<Pixels>,
@@ -65,8 +85,14 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let focus = cx.focus_handle();
+        let mut subscriptions = crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx);
+        subscriptions.push(input::subscribe(window, cx));
+        // The cached canvas registers IME input and paints a solid cursor only while focused.
+        subscriptions.push(cx.on_focus(&focus, window, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.on_blur(&focus, window, |_, _, cx| cx.notify()));
         Self {
-            focus: cx.focus_handle(),
+            focus,
             dir,
             program,
             pending: Some(shell),
@@ -74,7 +100,9 @@ impl TerminalView {
             failure: None,
             updates: None,
             redraw_pending: false,
-            _keys: input::subscribe(window, cx),
+            _subscriptions: subscriptions,
+            face: font(""),
+            em: theme::fs_14(),
             input: input::Input::default(),
             frame: paint::Frame::default(),
             bounds: Bounds::default(),
@@ -211,9 +239,7 @@ impl TerminalView {
             match session.resize(size) {
                 Ok(()) => {
                     self.size = Some(size);
-                    if !self.running() {
-                        cx.notify();
-                    }
+                    cx.notify();
                 }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => self.redraw(window, cx),
                 Err(_) => self.disconnected(cx),
@@ -257,7 +283,22 @@ impl TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.cell = paint::measure(window);
+        if let Some(store) = SettingsStore::try_global(cx) {
+            let settings = &store.read(cx).settings;
+            let family = match settings.terminal_font.as_str() {
+                "" => DEFAULT_FONT,
+                name => name,
+            };
+            if self.face.family.as_str() != family {
+                self.face = font(&settings.terminal_font);
+            }
+            self.em = font_size(settings.terminal_font_size);
+        }
+        let cell = self.frame.measure(window, &self.face, self.em);
+        if self.cell != cell {
+            self.cell = cell;
+            window.invalidate_character_coordinates();
+        }
         self.refresh_grid(window);
         let view = cx.entity();
         let weak = cx.weak_entity();

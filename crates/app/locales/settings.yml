@@ -779,6 +779,42 @@ settings.font:
   uk: Шрифт
   sk: Písmo
   cs: Písmo
+settings.terminal_font:
+  en: Terminal font
+  zh-TW: 終端機字體
+  zh-CN: 终端字体
+  de: Terminalschriftart
+  es: Fuente del terminal
+  pt-BR: Fonte do terminal
+  ja: ターミナルのフォント
+  ru: Шрифт терминала
+  fr: Police du terminal
+  ko: 터미널 글꼴
+  th: แบบอักษรของเทอร์มินัล
+  vi: Phông chữ của cửa sổ dòng lệnh
+  it: Carattere del terminale
+  pl: Czcionka terminala
+  uk: Шрифт термінала
+  sk: Písmo terminálu
+  cs: Písmo terminálu
+settings.terminal_font_size:
+  en: Terminal font size
+  zh-TW: 終端機字體大小
+  zh-CN: 终端字号
+  de: Schriftgröße im Terminal
+  es: Tamaño de fuente del terminal
+  pt-BR: Tamanho da fonte do terminal
+  ja: ターミナルのフォントサイズ
+  ru: Размер шрифта терминала
+  fr: Taille de la police du terminal
+  ko: 터미널 글꼴 크기
+  th: ขนาดแบบอักษรของเทอร์มินัล
+  vi: Cỡ chữ của cửa sổ dòng lệnh
+  it: Dimensione del carattere del terminale
+  pl: Rozmiar czcionki terminala
+  uk: Розмір шрифту термінала
+  sk: Veľkosť písma terminálu
+  cs: Velikost písma terminálu
 settings.font_sample:
   en: "Arke File Explorer Aa 123"
   zh-TW: "Arke 檔案總管 Aa 123"

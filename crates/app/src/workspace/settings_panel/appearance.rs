@@ -18,7 +18,7 @@ use gpui::{
 };
 
 use super::rows::{
-    OptionFont, Ui, card, choice, choice_with, expander, readable, row, row_over, set, sub_row,
+    OptionFont, card, choice, choice_with, expander, readable, row, row_over, set, sub_row,
     sub_row_with, text_button,
 };
 use super::tiles::{Held, THEME_TILE, mode_tiles, pick, radio_group, swatch, swatch_size};
@@ -246,7 +246,70 @@ pub(super) fn background(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEl
 }
 
 pub(super) fn font(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    font_card(p.s, &p.panel.fonts, p.ui)
+    let default = theme::default_ui_font();
+    let sample = div()
+        .text_size(theme::fs_13())
+        .text_color(theme::text_muted())
+        .font_family(if p.s.font.is_empty() {
+            default.clone()
+        } else {
+            p.s.font.clone().into()
+        })
+        .child(t!("settings.font_sample").into_owned());
+    row(
+        Icon::Font,
+        t!("settings.font").into_owned().into(),
+        Some(sample.into_any_element()),
+        font_picker(p, "font", &p.s.font, default, |s, name| {
+            s.font_weight = Settings::default().font_weight;
+            s.font = name;
+        }),
+    )
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+pub(super) fn terminal_font(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let sample = div()
+        .font(crate::terminal::font(&p.s.terminal_font))
+        .text_size(crate::terminal::font_size(p.s.terminal_font_size))
+        .text_color(theme::text())
+        .truncate()
+        .flex()
+        .child(
+            div()
+                .font_family(crate::terminal::DEFAULT_FONT)
+                .child("\u{f120}"),
+        )
+        .child("  ~/src  λ → \u{754c}  \u{1f680}  0O1l");
+    row(
+        Icon::Terminal,
+        t!("settings.terminal_font").into_owned().into(),
+        Some(sample.into_any_element()),
+        font_picker(
+            p,
+            "terminal-font",
+            &p.s.terminal_font,
+            crate::terminal::DEFAULT_FONT.into(),
+            |s, name| s.terminal_font = name,
+        ),
+    )
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+pub(super) fn terminal_font_size(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let sizes: Vec<_> = crate::settings::TERMINAL_FONT_SIZES
+        .map(|size| (size, Cow::Owned(size.to_string())))
+        .collect();
+    sub_row(
+        t!("settings.terminal_font_size"),
+        choice(
+            "terminal-font-size",
+            &sizes,
+            p.s.terminal_font_size,
+            |s, size| s.terminal_font_size = size,
+            p.ui,
+        ),
+    )
 }
 
 /// The weights ordinary text can have in the chosen font (#1408): the font's own, up to the
@@ -529,72 +592,57 @@ fn custom_editor(input: &Entity<TextInput>, window: &Window, cx: &App) -> AnyEle
 }
 
 /// Font: every installed font, with the default first.
-fn font_card(s: &Settings, fonts: &std::rc::Rc<Vec<SharedString>>, ui: &Ui) -> AnyElement {
-    let mut options: Vec<(usize, Cow<'static, str>)> = vec![(0, t!("settings.font_default"))];
-    options.extend(
-        fonts
-            .iter()
-            .enumerate()
-            .map(|(ix, name)| (ix + 1, Cow::Owned(name.to_string()))),
-    );
-    // Fonts still loading, or the font was removed: show the configured name anyway.
-    let mut current = fonts
+fn font_picker(
+    p: &Page<'_>,
+    id: &'static str,
+    chosen: &str,
+    default: SharedString,
+    apply: fn(&mut Settings, String),
+) -> AnyElement {
+    let fonts = &p.panel.fonts;
+    let mut names = Vec::with_capacity(fonts.len() + 1);
+    names.push(default);
+    names.extend(fonts.iter().cloned());
+    // Keep a configured family visible while loading, or after it was removed.
+    let current = if chosen.is_empty() {
+        0
+    } else if let Some(ix) = fonts.iter().position(|name| name.as_ref() == chosen) {
+        ix + 1
+    } else {
+        names.push(chosen.to_owned().into());
+        names.len() - 1
+    };
+    let options: Vec<_> = names
         .iter()
-        .position(|name| name.as_ref() == s.font)
-        .map_or(0, |ix| ix + 1);
-    if current == 0 && !s.font.is_empty() {
-        current = options.len();
-        options.push((current, Cow::Owned(s.font.clone())));
-    }
-    // Each option is drawn in its own font; "Default" in the default UI font.
-    let names: std::rc::Rc<Vec<SharedString>> = std::rc::Rc::new(
-        options
-            .iter()
-            .enumerate()
-            .map(|(ix, (_, name))| {
-                if ix == 0 {
-                    theme::default_ui_font()
-                } else {
-                    SharedString::from(name.to_string())
-                }
-            })
-            .collect(),
-    );
+        .enumerate()
+        .map(|(ix, name)| {
+            let label = if ix == 0 {
+                t!("settings.font_default")
+            } else {
+                Cow::Owned(name.to_string())
+            };
+            (ix, label)
+        })
+        .collect();
+    let names = Rc::new(names);
     let font_of: OptionFont = {
         let names = Rc::clone(&names);
-        std::rc::Rc::new(move |ix: usize| names.get(ix).cloned())
+        Rc::new(move |ix| names.get(ix).cloned())
     };
-    // Live sample under the name, in the chosen font.
-    let sample = div()
-        .text_size(theme::fs_13())
-        .text_color(theme::text_muted())
-        .when_some(names.get(current).cloned(), gpui::Styled::font_family)
-        .child(t!("settings.font_sample").into_owned())
-        .into_any_element();
-    let fonts = Rc::clone(fonts);
-    row(
-        Icon::Font,
-        t!("settings.font").into_owned().into(),
-        Some(sample),
-        choice_with(
-            "font",
-            &options,
-            current,
-            move |ix: usize, cx| {
-                let fonts = Rc::clone(&fonts);
-                set(cx, move |st| {
-                    // The weight was chosen among the other font's.
-                    st.font_weight = Settings::default().font_weight;
-                    if ix == 0 {
-                        st.font.clear();
-                    } else if let Some(name) = fonts.get(ix - 1) {
-                        st.font = name.to_string();
-                    }
-                });
-            },
-            Some(font_of),
-            ui,
-        ),
+    choice_with(
+        id,
+        &options,
+        current,
+        move |ix, cx| {
+            let name = if ix == 0 {
+                String::new()
+            } else {
+                names[ix].to_string()
+            };
+            set(cx, |s| apply(s, name));
+        },
+        Some(font_of),
+        p.ui,
     )
 }
 

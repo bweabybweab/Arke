@@ -12,24 +12,25 @@ use alacritty_terminal::{
 use arke_ui::theme;
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, Font, FontStyle, FontWeight, Pixels, Rgba, SharedString,
-    Size, TextAlign, TextRun, UnderlineStyle, Window, fill, font, outline, point, px, size,
+    Size, TextAlign, TextRun, UnderlineStyle, Window, fill, outline, point, px, size,
 };
 
 use super::TerminalView;
 
-pub(super) fn measure(window: &mut Window) -> Size<Pixels> {
-    let text = window.text_system();
-    let id = text.resolve_font(&font(theme::mono_font()));
-    let em = theme::fs_12();
-    size(
-        text.em_layout_width(id, em).max(px(1.)),
-        (em * theme::LH_TIGHT).ceil(),
-    )
+impl Frame {
+    pub(super) fn measure(&mut self, window: &mut Window, font: &Font, em: Pixels) -> Size<Pixels> {
+        let text = window.text_system();
+        let id = text.resolve_font(font);
+        let width = text.em_layout_width(id, em);
+        self.proportional = (width - text.layout_width(id, em, 'i')).abs() > px(0.1);
+        size(width.max(px(1.)), (em * theme::LH_TIGHT).ceil())
+    }
 }
 
 /// Reuse the two buffers across frames. Only the visible rows cross the grid lock.
 #[derive(Default)]
 pub(super) struct Frame {
+    proportional: bool,
     chars: String,
     runs: Vec<Run>,
     colors: Colors,
@@ -56,6 +57,7 @@ struct Style {
     bg: Color,
     flags: Flags,
     selected: bool,
+    nerd: bool,
 }
 
 impl Frame {
@@ -94,6 +96,8 @@ impl Frame {
                 fg: cell.fg,
                 bg: cell.bg,
                 flags: cell.flags - Flags::WRAPLINE,
+                // Private-use glyphs need the bundled face even with a plain system font.
+                nerd: matches!(cell.c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}'),
                 selected: content.selection.is_some_and(|selection| {
                     selection.contains_cell(&indexed, content.cursor.point, CursorShape::Hidden)
                 }),
@@ -110,6 +114,9 @@ impl Frame {
             if let Some(run) = self.runs.last_mut()
                 && run.point.line == point.line
                 && run.style == style
+                // GPUI can mistake a narrow letter for a combining mark. Keep its cell origin
+                // explicit in proportional fonts, but still batch blank space and wide clusters.
+                && (!self.proportional || columns == 2 || cell.c == ' ' || style.nerd)
             {
                 run.columns += columns;
                 run.text.end = self.chars.len();
@@ -237,8 +244,9 @@ impl TerminalView {
     }
 
     pub(super) fn paint_grid(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let font = font(theme::mono_font());
-        let em = theme::fs_12();
+        let font = &self.face;
+        let em = self.em;
+        let icons = std::cell::OnceCell::new();
         let background = color(Color::Named(NamedColor::Background), &self.frame.colors);
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             window.paint_quad(fill(bounds, background));
@@ -264,7 +272,12 @@ impl TerminalView {
                 } else {
                     self.cell.width
                 };
-                let style = text_run(text.len(), font.clone(), fg, flags);
+                let face = if run.style.nerd && font.family.as_str() != super::DEFAULT_FONT {
+                    icons.get_or_init(|| super::font(""))
+                } else {
+                    font
+                };
+                let style = text_run(text.len(), face.clone(), fg, flags);
                 let line = window.text_system().shape_line(
                     SharedString::new(text),
                     em,
@@ -292,7 +305,7 @@ impl TerminalView {
                 } else {
                     SharedString::new(marked)
                 };
-                let style = text_run(text.len(), font, theme::text(), Flags::UNDERLINE);
+                let style = text_run(text.len(), font.clone(), theme::text(), Flags::UNDERLINE);
                 let line = window.text_system().shape_line(text, em, &[style], None);
                 rect.size.width = line.width().max(self.cell.width);
                 rect.origin.x = rect
@@ -364,6 +377,48 @@ mod tests {
         assert_eq!(selected.point, Point::new(1, Column(1)));
         assert_eq!(selected.columns, 2);
         assert_eq!(&frame.chars[selected.text.clone()], "\u{754c}");
+    }
+
+    #[test]
+    fn terminal_nerd_icons_and_emoji_keep_following_text_in_its_column() {
+        let mut term = Term::new(Default::default(), &TermSize::new(20, 1), VoidListener);
+        let mut parser: Processor = Processor::new();
+        let text = "a\u{e0b0}\u{f1200}b\u{1f680}c\u{754c}e\u{301}";
+        for byte in text.bytes() {
+            parser.advance(&mut term, &[byte]);
+        }
+        let mut frame = Frame::default();
+        frame.read(term.renderable_content());
+        assert_eq!(frame.text(), text);
+        assert_eq!(frame.cursor.unwrap().point.column, Column(10));
+        let icons = frame.runs.iter().find(|run| run.style.nerd).unwrap();
+        assert_eq!(&frame.chars[icons.text.clone()], "\u{e0b0}\u{f1200}");
+        assert_eq!(icons.columns, 2);
+        assert!(
+            frame.runs.iter().any(|run| run.point.column == Column(6)
+                && frame.chars[run.text.clone()].starts_with('c'))
+        );
+    }
+
+    #[test]
+    fn terminal_proportional_text_anchors_narrow_letters_and_keeps_marks_together() {
+        let mut term = Term::new(Default::default(), &TermSize::new(16, 1), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, "i i\u{301}W".as_bytes());
+        let mut frame = Frame {
+            proportional: true,
+            ..Frame::default()
+        };
+        frame.read(term.renderable_content());
+        let ink: Vec<_> = frame
+            .runs
+            .iter()
+            .filter_map(|run| {
+                let text = frame.chars[run.text.clone()].trim_end();
+                (!text.is_empty()).then_some((run.point.column.0, text))
+            })
+            .collect();
+        assert_eq!(ink, [(0, "i"), (2, "i\u{301}"), (3, "W")]);
     }
 
     #[test]

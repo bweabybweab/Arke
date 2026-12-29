@@ -245,6 +245,21 @@ fn terminal_follows_its_host_across_reorder_and_resize(cx: &mut TestAppContext) 
     kit::settle(cx);
     let scaled = sized(&peer).unwrap();
     assert!(scaled.num_lines < resized.num_lines && scaled.cell_height > resized.cell_height);
+    kit::change(cx, |s| {
+        s.terminal_font = crate::theme::mono_font().to_string();
+        s.terminal_font_size = 22;
+    });
+    kit::settle(cx);
+    let larger = sized(&peer).unwrap();
+    assert!(larger.num_lines < scaled.num_lines && larger.cell_height > scaled.cell_height);
+    kit::change(cx, |s| {
+        s.terminal_font.clear();
+        s.terminal_font_size = 14;
+    });
+    kit::settle(cx);
+    let reset = sized(&peer).unwrap();
+    assert_eq!(reset.num_cols, scaled.num_cols);
+    assert_eq!(reset.num_lines, scaled.num_lines);
     assert!(sized(&first).is_none(), "a hidden terminal kept its grid");
     screen::connect(cx);
     activate(&ws, cx, 0);
@@ -309,8 +324,8 @@ fn terminal_keeps_interactive_state(cx: &mut TestAppContext) {
     );
     cx.simulate_keystrokes("ctrl-c up tab");
     cx.simulate_input("xy");
-    cx.simulate_input_method_text("ä界", false);
-    assert_eq!(bytes(&peer), "\x03\x1b[A\txyä界".as_bytes());
+    cx.simulate_input_method_text("ä界\u{1f680}", false);
+    assert_eq!(bytes(&peer), "\x03\x1b[A\txyä界\u{1f680}".as_bytes());
     peer.output(b"\x1b[?1h");
     kit::settle(cx);
     cx.simulate_keystrokes("up");

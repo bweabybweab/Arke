@@ -126,6 +126,8 @@ pub(super) enum GroupId {
     Data,
     Colors,
     Type,
+    #[cfg(any(windows, target_os = "linux"))]
+    Terminal,
     Shown,
     Clicking,
     ViewSort,
@@ -232,6 +234,12 @@ pub(super) static GROUPS: &[GroupDef] = &[
         GroupId::Type,
         PageId::Appearance,
         Some("settings.group_type"),
+    ),
+    #[cfg(any(windows, target_os = "linux"))]
+    GroupDef::boxed(
+        GroupId::Terminal,
+        PageId::Appearance,
+        Some("glyph.terminal"),
     ),
     GroupDef::boxed(
         GroupId::Shown,
@@ -788,6 +796,30 @@ pub(super) static ROWS: &[Row] = &[
         "arrange",
         "customize",
     ]),
+    #[cfg(any(windows, target_os = "linux"))]
+    Row::new(
+        (P::Appearance, G::Terminal, 10),
+        "terminal-font",
+        "settings.terminal_font",
+        appearance::terminal_font,
+    )
+    .words(&["monospace", "nerd font", "console"])
+    .holds(private!(terminal_font, |s| if s.terminal_font.is_empty() {
+        Cow::Borrowed(crate::terminal::DEFAULT_FONT)
+    } else {
+        Cow::Owned(s.terminal_font.clone())
+    })),
+    #[cfg(any(windows, target_os = "linux"))]
+    Row::new(
+        (P::Appearance, G::Terminal, 20),
+        "terminal-font-size",
+        "settings.terminal_font_size",
+        appearance::terminal_font_size,
+    )
+    .sub()
+    .holds(plain!(terminal_font_size, |s| Cow::Owned(
+        s.terminal_font_size.to_string()
+    ))),
     // Browsing.
     Row::new(
         (P::Browsing, G::Shown, 10),
@@ -1954,6 +1986,26 @@ mod tests {
         );
         copy_rows(&rows, &mut s, &defaults);
         assert!(changed(&s, None).is_empty());
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn terminal_typography_resets_independently_of_the_interface() {
+        let mut s = Settings {
+            terminal_font: "private family".into(),
+            terminal_font_size: 22,
+            font: "Other".into(),
+            ..Settings::default()
+        };
+        assert!(!report_summary(&s).contains("private family"));
+        let rows = [
+            find("terminal-font").unwrap(),
+            find("terminal-font-size").unwrap(),
+        ];
+        copy_rows(&rows, &mut s, &Settings::default());
+        assert!(s.terminal_font.is_empty());
+        assert_eq!(s.terminal_font_size, 14);
+        assert_eq!(s.font, "Other");
     }
 
     #[cfg(any(windows, target_os = "linux"))]

@@ -152,6 +152,30 @@ pub(super) fn from_slice(json: &[u8]) -> serde_json::Result<(Settings, Vec<Strin
     serde_json::from_slice(json).map(from_keys)
 }
 
+fn terminal_type(file: &mut File, family: &mut String, size: &mut u8) {
+    if let Some(value) = file.keys.remove("terminal_font") {
+        let name = String::deserialize(value).and_then(|name| {
+            if name.chars().any(char::is_control)
+                || name.len() > 256
+                || (!name.is_empty() && name.trim().is_empty())
+            {
+                return Err(serde::de::Error::custom("invalid font family"));
+            }
+            Ok(name)
+        });
+        file.put("terminal_font", family, name);
+    }
+    if let Some(value) = file.keys.remove("terminal_font_size") {
+        let number = u8::deserialize(value).and_then(|n| {
+            if !super::TERMINAL_FONT_SIZES.contains(&n) {
+                return Err(serde::de::Error::custom("invalid terminal font size"));
+            }
+            Ok(n)
+        });
+        file.put("terminal_font_size", size, number);
+    }
+}
+
 /// Defines `from_keys`. Taking [`Settings`] apart names every field, so one left out of the lists
 /// below doesn't compile.
 macro_rules! settings {
@@ -170,6 +194,8 @@ macro_rules! settings {
             let mut settings = Settings::default();
             let Settings {
                 version,
+                terminal_font,
+                terminal_font_size,
                 other,
                 kept,
                 $($plain,)* $($lenient,)* $($list,)* $($unset_or_list,)* $($sections,)*
@@ -181,6 +207,7 @@ macro_rules! settings {
                 *version = 0;
             }
             plain(&mut file, "version", version);
+            terminal_type(&mut file, terminal_font, terminal_font_size);
             $(plain(&mut file, stringify!($plain), $plain);)*
             $(lenient(&mut file, stringify!($lenient), $lenient);)*
             $(list(&mut file, stringify!($list), $list);)*

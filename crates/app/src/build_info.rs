@@ -31,7 +31,11 @@ pub(crate) const THIRD_PARTY_NOTICES: &str = include_str!("../../../THIRD_PARTY_
 pub(crate) fn licenses_text() -> String {
     let license = crate::texts::unpack(LICENSE);
     let licenses = crate::texts::unpack(THIRD_PARTY_LICENSES);
-    format!("{NOTICE}\n\n{license}\n\n{THIRD_PARTY_NOTICES}\n\n{licenses}")
+    #[cfg(any(windows, target_os = "linux"))]
+    let fonts = include_str!("../assets/fonts/OFL.txt");
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let fonts = "";
+    format!("{NOTICE}\n\n{license}\n\n{THIRD_PARTY_NOTICES}\n\n{fonts}{licenses}")
 }
 
 /// Release channel, ordered from most stable to newest.
@@ -93,6 +97,11 @@ mod license_tests {
         assert!(text.contains("# Third-party notices"));
         assert!(text.contains("Unicode CLDR pinyin readings"));
         assert!(text.contains("UNICODE LICENSE V3"));
+        #[cfg(any(windows, target_os = "linux"))]
+        assert!(
+            text.contains("JetBrainsMonoNerdFontMono-Regular.ttf")
+                && text.contains("SIL OPEN FONT LICENSE Version 1.1")
+        );
         assert!(text.contains("# Third-party licenses"), "then the crates'");
     }
 

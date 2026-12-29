@@ -443,7 +443,6 @@ const STAYS_LOCAL: &[&str] = &[
     // dropdown); `card` is a settings row, not the Card component.
     "workspace/report_page.rs report_card",
     "workspace/settings_panel/rows.rs card",
-    "workspace/settings_panel/appearance.rs font_card",
     "workspace/settings_panel/search_page.rs search_history_card",
     "workspace/update_page.rs update_card",
     // Columns as toggled chips filled with the accent: no component has that look.

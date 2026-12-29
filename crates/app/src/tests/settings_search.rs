@@ -236,6 +236,10 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                 "settings.ui_scale",
                 "settings.list_density",
                 "settings.layout",
+                #[cfg(any(windows, target_os = "linux"))]
+                "settings.terminal_font",
+                #[cfg(any(windows, target_os = "linux"))]
+                "settings.terminal_font_size",
             ],
         ),
         (

@@ -1215,6 +1215,9 @@ pub(crate) struct Settings {
     pub(crate) font: String,
     /// The weight of ordinary text (400 is regular), one the font has.
     pub(crate) font_weight: u16,
+    /// An empty name selects the bundled terminal font.
+    pub(crate) terminal_font: String,
+    pub(crate) terminal_font_size: u8,
     /// Text size in percent, the text alone; `None` follows the system's.
     pub(crate) text_size: Option<u32>,
     /// Image drawn under the file list.
@@ -1507,6 +1510,8 @@ pub(crate) struct Settings {
     pub(crate) kept: std::collections::BTreeMap<String, Vec<(usize, serde_json::Value)>>,
 }
 
+pub(crate) const TERMINAL_FONT_SIZES: std::ops::RangeInclusive<u8> = 8..=36;
+
 impl Default for Settings {
     #[expect(clippy::too_many_lines, reason = "one line per setting")]
     fn default() -> Self {
@@ -1577,6 +1582,8 @@ impl Default for Settings {
             layout_tip_seen: false,
             font: String::new(),
             font_weight: 400,
+            terminal_font: String::new(),
+            terminal_font_size: 14,
             text_size: None,
             background_image: None,
             background_opacity: 20,
@@ -3109,6 +3116,30 @@ mod tests {
             Err(BackupError::NotJson(_))
         ));
         assert!(matches!(parse_export(b"[1, 2]"), Err(BackupError::NotArke)));
+    }
+
+    #[test]
+    fn terminal_typography_round_trips_and_rejects_invalid_values() {
+        for size in [8, 36] {
+            let s = Settings {
+                terminal_font: "Mono Ω".into(),
+                terminal_font_size: size,
+                ..Settings::default()
+            };
+            let read: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            assert_eq!(read.terminal_font, s.terminal_font);
+            assert_eq!(read.terminal_font_size, size);
+        }
+        for json in [
+            r#"{}"#,
+            r#"{"terminal_font":"bad\u0000name","terminal_font_size":7}"#,
+            r#"{"terminal_font":"   ","terminal_font_size":37}"#,
+            r#"{"terminal_font":false,"terminal_font_size":"14"}"#,
+        ] {
+            let s: Settings = serde_json::from_str(json).unwrap();
+            assert!(s.terminal_font.is_empty());
+            assert_eq!(s.terminal_font_size, 14);
+        }
     }
 
     /// What an imported file would run is named in full before any of it is taken over: not what is

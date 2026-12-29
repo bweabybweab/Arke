@@ -1107,6 +1107,43 @@ fn a_folder_of_your_choice_is_asked_for(cx: &mut TestAppContext) {
     assert_eq!(dialogs(), asked);
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+#[gpui::test]
+fn terminal_font_controls_leave_interface_type_alone(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1800.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.appearance"));
+    let panel = ws
+        .read_with(cx, |ws, _| ws.settings_panel_for_test())
+        .expect("Settings is open");
+    panel.update(cx, |p, cx| {
+        p.set_fonts_for_test(&["Plain Mono".to_owned()]);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let before = settings(cx);
+    for title in [
+        t!("settings.terminal_font"),
+        t!("settings.terminal_font_size"),
+    ] {
+        press_as(cx, "ComboBox", &title);
+        cx.simulate_keystrokes("down");
+        cx.simulate_keystrokes("enter");
+        super::dialog_keys::release(cx, "enter");
+        cx.run_until_parked();
+    }
+    let now = settings(cx);
+    assert_eq!(now.terminal_font, "Plain Mono");
+    assert_eq!(now.terminal_font_size, 15);
+    assert_eq!(now.font, before.font);
+    assert_eq!(now.font_weight, before.font_weight);
+    assert_eq!(now.text_size, before.text_size);
+}
+
 /// #1408: the weights the chosen font comes in are listed under it and apply at once; another
 /// font starts at its regular weight, and one with a single weight offers none.
 #[gpui::test]

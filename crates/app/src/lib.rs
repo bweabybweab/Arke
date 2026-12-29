@@ -614,6 +614,17 @@ fn app_main(mut args: Args) {
     app.run(move |cx: &mut App| {
         #[cfg(target_family = "wasm")]
         web::load_fonts(cx);
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            // Nerd Fonts v3.4.0, JetBrains Mono (SIL OFL 1.1, see assets/fonts/OFL.txt).
+            let font = include_bytes!("../assets/fonts/JetBrainsMonoNerdFontMono-Regular.ttf");
+            if let Err(error) = cx
+                .text_system()
+                .add_fonts(vec![std::borrow::Cow::Borrowed(font)])
+            {
+                log::error!("cannot load the terminal font: {error:#}");
+            }
+        }
         if elevated && !resident {
             cx.set_global(explorer::AdminAlone);
         }
