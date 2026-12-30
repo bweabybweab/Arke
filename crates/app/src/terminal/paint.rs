@@ -58,6 +58,7 @@ struct Style {
     flags: Flags,
     selected: bool,
     nerd: bool,
+    block: Option<char>,
 }
 
 impl Frame {
@@ -95,6 +96,10 @@ impl Frame {
             let style = Style {
                 fg: cell.fg,
                 bg: cell.bg,
+                block: (matches!(cell.c, '\u{2580}'..='\u{259f}')
+                    && !cell.flags.intersects(Flags::HIDDEN | Flags::ALL_UNDERLINES)
+                    && cell.zerowidth().is_none())
+                .then_some(cell.c),
                 flags: cell.flags - Flags::WRAPLINE,
                 // Private-use glyphs need the bundled face even with a plain system font.
                 nerd: matches!(cell.c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}'),
@@ -116,7 +121,7 @@ impl Frame {
                 && run.style == style
                 // GPUI can mistake a narrow letter for a combining mark. Keep its cell origin
                 // explicit in proportional fonts, but still batch blank space and wide clusters.
-                && (!self.proportional || columns == 2 || cell.c == ' ' || style.nerd)
+                && (!self.proportional || columns == 2 || cell.c == ' ' || style.nerd || style.block.is_some())
             {
                 run.columns += columns;
                 run.text.end = self.chars.len();
@@ -180,6 +185,64 @@ impl Style {
             (fg, bg)
         }
     }
+}
+
+// Font bearings and line spacing leave seams in block art. GPUI snaps both edges of
+// each quad to device pixels. Horizontal bars can span the whole same-color run.
+fn paint_blocks(
+    window: &mut Window,
+    run: &Run,
+    c: char,
+    rect: Bounds<Pixels>,
+    width: Pixels,
+    fg: Rgba,
+) {
+    let mut bar = rect;
+    match c {
+        '▀' => bar.size.height *= 0.5,
+        '▁'..='█' => {
+            let eighths = u32::from(c) - u32::from('▁') + 1;
+            bar.size.height *= eighths as f32 / 8.;
+            bar.origin.y = rect.bottom() - bar.size.height;
+        }
+        '▔' => bar.size.height *= 0.125,
+        '░'..='▓' => {
+            let quarters = u32::from(c) - u32::from('░') + 1;
+            window.paint_quad(fill(rect, fg.opacity(quarters as f32 / 4.)));
+            return;
+        }
+        _ => {
+            for i in 0..run.columns {
+                let x = rect.left() + width * i;
+                let mut cell = Bounds::new(point(x, rect.top()), size(width, rect.size.height));
+                match c {
+                    '▉'..='▏' => {
+                        cell.size.width *= (u32::from('▏') + 1 - u32::from(c)) as f32 / 8.
+                    }
+                    '▐' | '▕' => {
+                        cell.size.width *= if c == '▐' { 0.5 } else { 0.125 };
+                        cell.origin.x += width - cell.size.width;
+                    }
+                    _ => {
+                        // U+2596..U+259F, bits in reading order: TL, TR, BL, BR.
+                        let mask = [4, 8, 1, 13, 9, 7, 11, 2, 6, 14][c as usize - '▖' as usize];
+                        let half = size(width * 0.5, cell.size.height * 0.5);
+                        for bit in 0usize..4 {
+                            if mask & (1 << bit) != 0 {
+                                let offset = point(half.width * (bit % 2), half.height * (bit / 2));
+                                window
+                                    .paint_quad(fill(Bounds::new(cell.origin + offset, half), fg));
+                            }
+                        }
+                        continue;
+                    }
+                }
+                window.paint_quad(fill(cell, fg));
+            }
+            return;
+        }
+    }
+    window.paint_quad(fill(bar, fg));
 }
 
 fn text_run(len: usize, mut font: Font, fg: Rgba, flags: Flags) -> TextRun {
@@ -258,8 +321,14 @@ impl TerminalView {
                 {
                     window.paint_quad(fill(rect, bg));
                 }
+                if let Some(block) = run.style.block {
+                    paint_blocks(window, run, block, rect, self.cell.width, fg);
+                }
                 if run.style.selected {
                     window.paint_quad(fill(rect, theme::text_selection()));
+                }
+                if run.style.block.is_some() {
+                    continue;
                 }
                 let flags = run.style.flags;
                 let mut text = &self.frame.chars[run.text.clone()];

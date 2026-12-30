@@ -75,6 +75,37 @@ fn confirm(cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
+fn terminal_block_art_has_shared_pixel_edges(cx: &mut TestAppContext) {
+    let (ws, shell, cx) = setup(cx);
+    let mut peer = running(&ws, &shell, cx, false);
+    peer.output("\r\n\x1b[38;2;23;96;143m▄▄\r\n█\x1b[38;2;143;96;23m█\r\n▀▀\x1b[0m".as_bytes());
+    kit::wait(cx, "block art", |cx| output(cx, "▄▄\n██\n▀▀"));
+    let mut blocks = cx.update(|window, _| {
+        let colors = [gpui::rgb(0x17608f), gpui::rgb(0x8f6017)].map(gpui::Hsla::from);
+        window
+            .painted_quads()
+            .iter()
+            .filter(|q| {
+                q.background
+                    .as_solid()
+                    .is_some_and(|color| colors.contains(&color))
+            })
+            .map(|q| q.bounds)
+            .collect::<Vec<_>>()
+    });
+    blocks.sort_by_key(|b| (b.top().0 as i32, b.left().0 as i32));
+    let [cap, left, right, base] = blocks.as_slice() else {
+        panic!("unexpected block geometry: {blocks:?}")
+    };
+    assert_eq!(cap.bottom(), left.top());
+    assert_eq!(left.right(), right.left());
+    assert_eq!(right.bottom(), base.top());
+    assert_eq!(cap.left(), left.left());
+    assert_eq!(base.right(), right.right());
+    assert!((cap.size.height.0 * 2. - left.size.height.0).abs() <= 1.);
+}
+
+#[gpui::test]
 fn terminal_tab_tracks_shell_title_even_while_hidden(cx: &mut TestAppContext) {
     let (ws, shell, cx) = setup(cx);
     let mut peer = running(&ws, &shell, cx, false);
