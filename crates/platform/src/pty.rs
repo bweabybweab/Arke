@@ -51,6 +51,7 @@ struct State {
     sender: OnceLock<Sender>,
     wake: flume::Sender<()>,
     size: Mutex<WindowSize>,
+    pending_title: Mutex<Option<String>>,
     // ChildExit precedes the last read; only the waiter publishes the final status.
     exit: OnceLock<Option<i32>>,
     finished: OnceLock<Status>,
@@ -103,6 +104,7 @@ impl Session {
             sender: OnceLock::new(),
             wake,
             size: Mutex::new(size),
+            pending_title: Mutex::new(None),
             exit: OnceLock::new(),
             finished: OnceLock::new(),
         });
@@ -132,6 +134,11 @@ impl Session {
     /// One pending wake at most. Read [`Self::status`] and the grid on every wake.
     pub fn changes(&self) -> flume::Receiver<()> {
         self.changes.clone()
+    }
+
+    /// Latest shell title since the previous wake. An empty title restores the tab label.
+    pub fn take_title(&self) -> Option<String> {
+        self.state.pending_title.lock().take()
     }
 
     /// Whether to keep accepting input.
@@ -225,7 +232,9 @@ impl EventListener for Listener {
             Event::Exit => {
                 let _ = self.0.exit.set(None);
             }
-            // Output must not change the window title or access the system clipboard.
+            Event::Title(title) => *self.0.pending_title.lock() = Some(title),
+            Event::ResetTitle => *self.0.pending_title.lock() = Some(String::new()),
+            // Shell titles are tab labels only. Never change the OS window or clipboard.
             _ => (),
         }
     }

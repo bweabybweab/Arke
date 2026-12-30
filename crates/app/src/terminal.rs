@@ -40,8 +40,7 @@ pub(crate) fn font_size(size: u8) -> Pixels {
     theme::fs_14() * (f32::from(size) / 14.)
 }
 
-/// The pane header can now show the resolved executable instead of the default-shell label.
-pub(crate) struct Started;
+pub(crate) struct TabTitle(pub(crate) String);
 
 /// Pure checks for command dispatch. Existence and access are checked on the launch thread.
 pub(crate) fn disk_folder(path: &Path) -> bool {
@@ -69,7 +68,7 @@ pub(crate) struct TerminalView {
     size: Option<WindowSize>,
 }
 
-impl EventEmitter<Started> for TerminalView {}
+impl EventEmitter<TabTitle> for TerminalView {}
 
 impl Focusable for TerminalView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -111,7 +110,7 @@ impl TerminalView {
         }
     }
 
-    pub(crate) fn program(&self) -> Option<&Path> {
+    fn program(&self) -> Option<&Path> {
         self.session
             .as_ref()
             .map(Session::program)
@@ -157,7 +156,6 @@ impl TerminalView {
                     Some(Ok(session)) => {
                         let changes = session.changes();
                         view.session = Some(session);
-                        cx.emit(Started);
                         Some(changes)
                     }
                     other => {
@@ -175,6 +173,18 @@ impl TerminalView {
             };
             while changes.recv_async().await.is_ok() {
                 let active = this.update_in(cx, |view, window, cx| {
+                    if let Some(mut title) = view.session.as_ref().and_then(Session::take_title) {
+                        // Keep shell-controlled labels single-line and free of direction overrides.
+                        title.retain(|c| {
+                            !c.is_control()
+                                && !matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                        });
+                        title.truncate(title.floor_char_boundary(1024));
+                        if title.trim().is_empty() {
+                            title.clear();
+                        }
+                        cx.emit(TabTitle(title));
+                    }
                     if view.focus.is_rendered(window) {
                         view.redraw(window, cx);
                     }
@@ -341,8 +351,8 @@ impl Render for TerminalView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(theme::paper())
             .p(theme::s_8())
+            .children(crate::explorer::backdrop::layer(window, cx))
             .a11y_lazy(Role::Group, || {
                 let name = self.program().map_or_else(
                     || t!("settings.terminal_default").into_owned(),

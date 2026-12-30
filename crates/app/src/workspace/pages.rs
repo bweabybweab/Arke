@@ -495,6 +495,9 @@ impl Workspace {
     pub(super) fn page_title(&self, view: EntityId) -> Option<(String, Icon)> {
         #[cfg(any(windows, target_os = "linux"))]
         if let Some(page) = self.terminal_of(view) {
+            if !page.title.is_empty() {
+                return Some((page.title.clone(), Icon::Terminal));
+            }
             return Some((
                 t!(
                     "terminal.title",

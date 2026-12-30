@@ -10,14 +10,12 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, EntityId, MouseDownEvent, Subscription, Window, div,
-    prelude::*,
+    AnyElement, Context, Entity, EntityId, MouseDownEvent, Subscription, Window, div, prelude::*,
 };
 
 use super::sides::{Slot, Spot};
 use super::{Tab, Workspace};
 use crate::assets::Icon;
-use crate::components::IconButton;
 use crate::settings::SettingsStore;
 use crate::terminal::{TerminalView, disk_folder};
 use crate::theme;
@@ -25,7 +23,8 @@ use crate::theme;
 pub(super) struct TerminalPage {
     pub(super) view: Entity<TerminalView>,
     pub(super) dir: PathBuf,
-    _started: Subscription,
+    pub(super) title: String,
+    _title: Subscription,
 }
 
 impl Workspace {
@@ -108,13 +107,24 @@ impl Workspace {
                 cx,
             )
         });
-        let started = cx.subscribe(&view, |_, _, _: &crate::terminal::Started, cx| cx.notify());
+        let title = cx.subscribe(
+            &view,
+            move |this, _, title: &crate::terminal::TabTitle, cx| {
+                if let Some(page) = this.pages.terminals.get_mut(&id)
+                    && page.title != title.0
+                {
+                    page.title.clone_from(&title.0);
+                    cx.notify();
+                }
+            },
+        );
         self.pages.terminals.insert(
             id,
             TerminalPage {
                 view,
                 dir,
-                _started: started,
+                title: String::new(),
+                _title: title,
             },
         );
         if !split {
@@ -164,56 +174,6 @@ impl Workspace {
         let host = self.view_at(spot);
         let id = host.entity_id();
         let page = self.terminal_of(id)?;
-        let name = page.view.read(cx).program().map_or_else(
-            || t!("settings.terminal_default").into_owned(),
-            arke_core::path::shown_name,
-        );
-        let header = div()
-            .flex()
-            .items_center()
-            .flex_none()
-            .h(theme::h_bar())
-            .px(theme::s_8())
-            .gap(theme::s_8())
-            .text_size(theme::fs_12())
-            .border_b_1()
-            .border_color(theme::line())
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(theme::text())
-                    .font_weight(theme::FW_STRONG)
-                    .child(name),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(theme::text_muted())
-                    .child(arke_core::path::shown_text(&page.dir)),
-            )
-            .child(
-                IconButton::new("terminal-close", Icon::Close, t!("terminal.close"))
-                    .key_stop()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        if let Some(spot) = this
-                            .shown()
-                            .spots()
-                            .find(|s| this.view_at(*s).entity_id() == id)
-                        {
-                            // A mouse press focused the close button. Cancel should return to the
-                            // prompt, not leave Enter bound to another close attempt.
-                            this.activate_spot(spot, window, cx);
-                            if this.tabs[spot.tab].is_split() {
-                                this.close_pane(spot.tab, spot.pane, window, cx);
-                            } else {
-                                this.close_tab(spot.tab, window, cx);
-                            }
-                        }
-                    })),
-            );
         let toasts = host.update(cx, |e, cx| e.render_toast_stack(cx));
         let paper = div()
             .relative()
@@ -227,13 +187,10 @@ impl Workspace {
             .bg(theme::paper())
             .shadow(theme::elev_2())
             .overflow_hidden()
-            .child(header)
             .child(
-                div().flex().flex_1().min_h_0().child(
-                    page.view
-                        .clone()
-                        .cached(gpui::StyleRefinement::default().size_full()),
-                ),
+                page.view
+                    .clone()
+                    .cached(gpui::StyleRefinement::default().size_full()),
             )
             .children(toasts);
         Some(

@@ -247,13 +247,15 @@ impl TerminalView {
         let font = &self.face;
         let em = self.em;
         let icons = std::cell::OnceCell::new();
-        let background = color(Color::Named(NamedColor::Background), &self.frame.colors);
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            window.paint_quad(fill(bounds, background));
             for run in &self.frame.runs {
                 let rect = self.cells(bounds.origin, run.point, run.columns);
                 let (fg, bg) = run.style.colors(&self.frame.colors);
-                if bg != background {
+                // Only the default background lets the Explorer image show through.
+                if run.style.bg != Color::Named(NamedColor::Background)
+                    || run.style.flags.contains(Flags::INVERSE)
+                    || self.frame.colors[NamedColor::Background].is_some()
+                {
                     window.paint_quad(fill(rect, bg));
                 }
                 if run.style.selected {

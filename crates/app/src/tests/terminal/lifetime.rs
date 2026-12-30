@@ -75,6 +75,21 @@ fn confirm(cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
+fn terminal_tab_tracks_shell_title_even_while_hidden(cx: &mut TestAppContext) {
+    let (ws, shell, cx) = setup(cx);
+    let mut peer = running(&ws, &shell, cx, false);
+    let title = |cx: &mut VisualTestContext| ws.read_with(cx, |ws, cx| ws.tab_tip(1, cx).unwrap());
+    let fallback = title(cx);
+    peer.output(b"\x1b]2;build\x07");
+    kit::wait(cx, "terminal title", |cx| title(cx) == "build");
+    activate(&ws, cx, 0);
+    peer.output("\x1b]0;tests \u{202e}done\x1b\\".as_bytes());
+    kit::wait(cx, "inactive tab title", |cx| title(cx) == "tests done");
+    peer.output(b"\x1b]2;\x07");
+    kit::wait(cx, "restored folder label", |cx| title(cx) == fallback);
+}
+
+#[gpui::test]
 fn terminal_lifetime_follows_its_pane(cx: &mut TestAppContext) {
     let (ws, shell, cx) = setup(cx);
     let source = ws.update(cx, |ws, _| ws.active_view().entity_id());
@@ -86,10 +101,7 @@ fn terminal_lifetime_follows_its_pane(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     interactive(cx, &side);
 
-    kit::click_and_settle(cx, "terminal-close");
-    press_as(cx, "Button", &t!("confirm.cancel"));
-    interactive(cx, &side);
-    press_as(cx, "Button", &t!("terminal.close"));
+    cx.simulate_keystrokes("ctrl-w");
     // A background open changes the tab indices while the question is on screen.
     ws.update_in(cx, |ws, window, cx| {
         ws.open_tab(folder("other"), 0, false, window, cx)
